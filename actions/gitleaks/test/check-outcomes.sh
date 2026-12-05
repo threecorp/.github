@@ -79,9 +79,11 @@ while read -r call outcome result report error; do
 done <<< "$EXPECTED"
 
 # The merge's secret must be found in the merge commit itself, where the
-# conflict was resolved, not in a commit of either side.
+# conflict was resolved, not in a commit of either side. gitleaks 8.30.1 names
+# a file of a remerge diff with the diff's "b/" prefix.
 merge_sha=$(cat "$RUNNER_TEMP/merge-sha")
-jq -e --arg sha "$merge_sha" 'any(.[]; .Commit == $sha and .File == "c.txt")' "$REPORTS/merge.json" > /dev/null ||
+jq -e --arg sha "$merge_sha" 'any(.[]; .Commit == $sha and (.File == "c.txt" or .File == "b/c.txt"))' \
+    "$REPORTS/merge.json" > /dev/null ||
     problem merge "no finding in c.txt of the merge commit $merge_sha"
 
 exit "$failed"
