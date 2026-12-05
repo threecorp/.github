@@ -39,7 +39,7 @@ Pin the action to a full commit SHA, as for any third-party action.
 |---|---|---|
 | `version` | `8.30.1` | gitleaks version |
 | `sha256` | (pinned) | SHA-256 of the linux archive; required for any other version |
-| `scan` | `range` | `range`: the commits after the base, up to the checked-out `HEAD`. `all`: every commit of every branch and tag |
+| `scan` | `range` | `range`: the commits after the base, up to the checked-out `HEAD`. `all`: every commit `git log --all` reaches in the clone (the fetched branches, tags and other refs) |
 | `base` | (see below) | Commit the range starts after |
 | `allow-empty` | `false` | Let an empty range pass as `result=empty` |
 | `config` | (none) | gitleaks config; otherwise `.gitleaks.toml`, otherwise the built-in rules |
@@ -51,7 +51,7 @@ before a push (not on a new branch), then `origin/<default branch>`.
 
 ## Outputs
 
-`result` (above), `findings` (the number of findings in this run's report) and
+`result` (above), `error` (why it failed), `findings` (the number of findings in this run's report) and
 `artifact-id` (the uploaded report, kept 7 days). Only a report this run wrote,
 and only once it reads as one JSON array, is uploaded; a report left by an
 earlier run is removed before the scan. A log with an `ERR` line counts as a

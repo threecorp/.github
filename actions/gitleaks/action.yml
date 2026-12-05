@@ -18,7 +18,7 @@ inputs:
     description: SHA-256 of gitleaks_<version>_linux_<arch>.tar.gz. Empty uses the digest pinned for the default version.
     default: ''
   scan:
-    description: range (the commits after the base, the default) or all (every commit of every branch and tag, for a first scan).
+    description: range (the commits after the base, the default) or all (every commit git log --all reaches in the clone, for a first scan).
     default: range
   base:
     description: Commit the range starts after. Empty uses the pull request's base, then the commit before a push, then the default branch.
@@ -43,6 +43,9 @@ outputs:
   findings:
     description: Number of findings in this run's report.
     value: ${{ steps.scan.outputs.findings }}
+  error:
+    description: Why the scan failed or found leaks, when it did.
+    value: ${{ steps.scan.outputs.error }}
   artifact-id:
     description: ID of the uploaded report artifact. Empty when this run wrote no report.
     value: ${{ steps.upload.outputs.artifact-id }}
@@ -71,12 +74,7 @@ runs:
         CONFIG: ${{ inputs.config }}
         BASELINE: ${{ inputs.baseline }}
         REPORT_PATH: ${{ inputs.report-path || format('{0}/gitleaks-report.json', runner.temp) }}
-      run: |
-        # Two calls in one job need two artifact names; the report path tells them apart
-        # (and runner.arch in the name, two legs of a matrix).
-        echo "slug=$(printf '%s' "$REPORT_PATH" | tr -c 'A-Za-z0-9' '-' | sed 's/^-*//')" >> "$GITHUB_OUTPUT"
-        echo "report=$REPORT_PATH" >> "$GITHUB_OUTPUT"
-        bash "$GITHUB_ACTION_PATH/scan.sh"
+      run: bash "$GITHUB_ACTION_PATH/scan.sh"
 
     # Only the report this run wrote: after a failed install or a bad input the
     # file on disk, if any, is an earlier run's and must not be uploaded.
@@ -85,6 +83,7 @@ runs:
       if: always() && steps.scan.outputs.report-made == 'true'
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
+        # runner.arch tells two legs of a matrix apart; the slug, two calls in one job.
         name: gitleaks-${{ github.job }}-${{ runner.arch }}-${{ github.run_id }}-${{ github.run_attempt }}-${{ steps.scan.outputs.slug }}
         path: ${{ steps.scan.outputs.report }}
         retention-days: 7

@@ -2,7 +2,8 @@
 # Runs gitleaks on the commits of this checkout and writes the action's
 # outputs (result, findings, report-made) to $GITHUB_OUTPUT.
 #
-# Outcomes, kept apart so a scan that did not happen never reads as clean:
+# Outcomes, kept apart so a scan that did not happen never reads as clean
+# (a failure also writes its message to the output `error`):
 #   result=clean   gitleaks exited 0 (no secret in the scanned commits)
 #   result=leaks   gitleaks exited 2 (secrets found); this script exits 1
 #   result=empty   the range has no commit; exits 1 unless ALLOW_EMPTY=true
@@ -18,11 +19,14 @@ ZERO_SHA=0000000000000000000000000000000000000000
 
 fail() {
     echo "::error::$*"
+    output error "$*"
     exit 1
 }
 
+# output writes one line to $GITHUB_OUTPUT; a newline in a value (an input
+# quoted in an error) would start a line of its own, so it becomes a space.
 output() {
-    echo "$1=$2" >> "$GITHUB_OUTPUT"
+    printf '%s=%s\n' "$1" "${2//$'\n'/ }" >> "$GITHUB_OUTPUT"
 }
 
 # range_base sets BASE_REF to the commit the range starts after: the input,
@@ -114,10 +118,14 @@ main() {
         range | all) ;;
         *) fail "scan must be range or all, not '$SCAN'" ;;
     esac
-    # The path goes to the upload as a pattern: one plain file name only.
+    # The path goes to $GITHUB_OUTPUT and to the upload as a pattern, and "-"
+    # is gitleaks' stdout: only one plain file path is taken.
     case "$REPORT_PATH" in
-        *[$'\n'*?[]* | '') fail "report-path must be one file path without newlines or the characters * ? [" ;;
+        *[$'\n'*?[]* | '' | -) fail "report-path must be one file path without newlines or the characters * ? [" ;;
     esac
+    # Two calls in one job need two artifact names; the report path tells them apart.
+    output report "$REPORT_PATH"
+    output slug "$(printf '%s' "$REPORT_PATH" | tr -c 'A-Za-z0-9' '-' | sed 's/^-*//')"
     set_range
     refuse_octopus
     # A report left by an earlier run must not count as this run's.

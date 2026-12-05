@@ -13,12 +13,12 @@ failed=0
 
 # expect <name> <range scan.sh must report> <env assignments...>
 expect() {
-    local name=$1 want=$2 out
+    local name=$1 want=$2 out code=0
     shift 2
     out=$(env GITHUB_OUTPUT=/dev/null GITLEAKS="$RUNNER_TEMP/gitleaks-bin/gitleaks" SCAN=range \
         BASE= PR_BASE= PUSH_BEFORE= DEFAULT_BRANCH= ALLOW_EMPTY=false CONFIG= BASELINE= \
-        REPORT_PATH="$RUNNER_TEMP/base-selection.json" "$@" bash "$SCAN_SH" 2>&1) || true
-    if grep -qF "No secrets in the commits of $want." <<< "$out"; then
+        REPORT_PATH="$RUNNER_TEMP/base-selection.json" "$@" bash "$SCAN_SH" 2>&1) || code=$?
+    if [ "$code" = 0 ] && grep -qF "No secrets in the commits of $want." <<< "$out"; then
         echo "checked $name"
     else
         echo "::error::$name: want the range $want, got:"

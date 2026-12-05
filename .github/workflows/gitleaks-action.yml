@@ -65,6 +65,11 @@ jobs:
       - name: Pick the base from the event
         run: bash action-src/actions/gitleaks/test/base-selection.sh
 
+      # With a stand-in for gitleaks: an ERR line or a log tee could not write
+      # fails the scan, whatever gitleaks' exit code says.
+      - name: Read the log, not only the exit code
+        run: bash action-src/actions/gitleaks/test/log-checks.sh
+
       - id: empty-allowed
         uses: ./action-src/actions/gitleaks
         continue-on-error: true
@@ -131,6 +136,7 @@ jobs:
           sed -n 2p c.txt >> "$RUNNER_TEMP/planted"
           git add c.txt && git commit -qm "merge side"
           [ "$(git rev-list --parents -n 1 HEAD | wc -w)" = 3 ] || { echo "::error::HEAD is not a merge"; exit 1; }
+          git rev-parse HEAD > "$RUNNER_TEMP/merge-sha"
 
       - id: merge
         uses: ./action-src/actions/gitleaks
@@ -181,10 +187,15 @@ jobs:
         continue-on-error: true
         with: { base: HEAD }
 
-      - name: Check that both failed without a result
+      - name: Check that both failed for being shallow
         env:
-          OUTCOMES: ${{ steps.all.outcome }} ${{ steps.range.outcome }}
-          RESULTS: ${{ steps.all.outputs.result }}${{ steps.range.outputs.result }}
+          ALL: ${{ steps.all.outcome }} ${{ steps.all.outputs.result }} ${{ steps.all.outputs.error }}
+          RANGE: ${{ steps.range.outcome }} ${{ steps.range.outputs.result }} ${{ steps.range.outputs.error }}
         run: |
-          [ "$OUTCOMES" = "failure failure" ] && [ -z "$RESULTS" ] ||
-            { echo "::error::on a shallow clone: outcomes=$OUTCOMES results=$RESULTS"; exit 1; }
+          # outcome, no result, then the error: failure, then the shallow message.
+          for got in "$ALL" "$RANGE"; do
+            case "$got" in
+              "failure  the checkout is shallow"*) ;;
+              *) echo "::error::on a shallow clone, want a failure for being shallow, got: $got"; exit 1 ;;
+            esac
+          done

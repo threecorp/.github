@@ -4,23 +4,25 @@
 # $REPORTS and the planted secrets in $RUNNER_TEMP/planted.
 set -euo pipefail
 
-# <call> <outcome> <result> <report>, where the report is
-#   stale   untouched: the call scanned nothing, so it must not replace it
-#   clean   this run's empty JSON array, uploaded
-#   leaks   this run's findings, uploaded, holding no planted secret
-#   gone    removed before gitleaks failed: no report, nothing uploaded
+# <call> <outcome> <result> <report> <error>, where the report is
+#   stale       untouched: the call scanned nothing, so it must not replace it
+#   leaks-none  this run's empty JSON array, uploaded
+#   leaks       this run's findings, uploaded, holding no planted secret
+#   gone        removed before gitleaks failed: no report, nothing uploaded
+# and the error output starts with the given words (- for none: no-digest
+# fails in the install step, before the scan can write one).
 EXPECTED="
-clean         success clean leaks-none
-empty-allowed success empty stale
-empty         failure empty stale
-bad-mode      failure -     stale
-bad-base      failure -     stale
-no-digest     failure -     stale
-bad-config    failure -     gone
-leaks         failure leaks leaks
-all           failure leaks leaks
-merge         failure leaks leaks
-octopus       failure -     stale
+clean         success clean leaks-none -
+empty-allowed success empty stale      -
+empty         failure empty stale      no commit in
+bad-mode      failure -     stale      scan must be range or all
+bad-base      failure -     stale      cannot resolve the base
+no-digest     failure -     stale      -
+bad-config    failure -     gone       gitleaks failed
+leaks         failure leaks leaks      secrets found
+all           failure leaks leaks      secrets found
+merge         failure leaks leaks      secrets found
+octopus       failure -     stale      an octopus merge
 "
 
 failed=0
@@ -58,15 +60,28 @@ check_report() {
     esac
 }
 
-while read -r call outcome result report; do
+while read -r call outcome result report error; do
     [ -n "$call" ] || continue
     [ "$result" != - ] || result=""
+    [ "$error" != - ] || error=""
     got_outcome=$(field "$call" .outcome)
     got_result=$(field "$call" .outputs.result)
+    got_error=$(field "$call" .outputs.error)
     [ "$got_outcome" = "$outcome" ] || problem "$call" "outcome=$got_outcome, want $outcome"
     [ "$got_result" = "$result" ] || problem "$call" "result=$got_result, want ${result:-none}"
+    if [ -z "$error" ]; then
+        [ -z "$got_error" ] || problem "$call" "error=$got_error, want none"
+    elif [ "${got_error#"$error"}" = "$got_error" ]; then
+        problem "$call" "error=$got_error, want it to start with: $error"
+    fi
     check_report "$call" "$report"
     echo "checked $call"
 done <<< "$EXPECTED"
+
+# The merge's secret must be found in the merge commit itself, where the
+# conflict was resolved, not in a commit of either side.
+merge_sha=$(cat "$RUNNER_TEMP/merge-sha")
+jq -e --arg sha "$merge_sha" 'any(.[]; .Commit == $sha and .File == "c.txt")' "$REPORTS/merge.json" > /dev/null ||
+    problem merge "no finding in c.txt of the merge commit $merge_sha"
 
 exit "$failed"
