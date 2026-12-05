@@ -70,6 +70,10 @@ jobs:
       - name: Read the log, not only the exit code
         run: bash action-src/actions/gitleaks/test/log-checks.sh
 
+      # The copy uploaded has a short name of its own, whatever the report path.
+      - name: Upload a copy with a short name
+        run: bash action-src/actions/gitleaks/test/upload-copy.sh
+
       - id: empty-allowed
         uses: ./action-src/actions/gitleaks
         continue-on-error: true

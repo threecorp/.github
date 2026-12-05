@@ -104,19 +104,20 @@ run_gitleaks() {
 
 # count_findings checks that this run's report is one JSON array and writes
 # its length. Only then is the report copied for upload, into a directory of
-# this action's own under a name made of letters and digits: the upload reads
-# its path as a pattern and trims it, so it never sees the caller's path.
+# this action's own under a short hex name: the upload reads its path as a
+# pattern and trims it, so it never sees the caller's path.
 count_findings() {
     [ -s "$REPORT_PATH" ] || return 0
     local count slug upload
     count=$(jq -se 'if length == 1 and (.[0] | type) == "array" then .[0] | length else error("not one array") end' "$REPORT_PATH") ||
         fail "the report $REPORT_PATH is not a JSON array"
     output findings "$count"
-    # Two calls in one job need two artifact names; the report path tells them apart.
-    slug=$(printf '%s' "$REPORT_PATH" | tr -c 'A-Za-z0-9' '-' | sed 's/^-*//')
+    # Two calls in one job need two artifact names; a hash of the report path
+    # tells them apart and stays short however long the path is.
+    slug=$(printf '%s' "$REPORT_PATH" | sha256sum | cut -c1-12)
     upload="$RUNNER_TEMP/gitleaks-upload/$slug.json"
-    mkdir -p "$RUNNER_TEMP/gitleaks-upload"
-    cp "$REPORT_PATH" "$upload"
+    mkdir -p "$RUNNER_TEMP/gitleaks-upload" && cp "$REPORT_PATH" "$upload" ||
+        fail "could not copy the report to $upload for upload"
     output slug "$slug"
     output upload "$upload"
 }

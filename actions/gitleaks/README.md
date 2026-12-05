@@ -60,20 +60,27 @@ failed scan even when gitleaks also found secrets.
 
 The report names the file, line and commit of each finding, with the commit
 message and author; the value is redacted. Anyone who can read the repository
-can download it, so it shows nothing its history does not.
+that ran the workflow can download it, so scan only history those readers can
+already read.
 
 ## False positives
 
 Add the finding's fingerprint, with the reason in a comment, to `.gitleaksignore`
 at the repository root. The config and the ignore file are read from the
 checked-out commit, so a pull request can change them, as it can change the workflow
-that calls this action. For a required check that a pull request must not
-weaken, take the workflow, the config and the ignore file from a trusted commit.
+that calls this action, and a `gitleaks:allow` comment on a line skips it. The
+check therefore tells an honest author about a leak; it does not stop an author
+who means to hide one. For a required check that must stop that author too,
+take the workflow, the config and the ignore file from a trusted commit and run
+gitleaks with `--ignore-gitleaks-allow`, which this action does not pass.
 
 ## Tests
 
 `.github/workflows/gitleaks-action.yml` makes every outcome happen on both
 x64 and arm64 runners: it commits a freshly generated key and a secret written
 while resolving a merge, and checks the outputs and the reports with
-`test/check-outcomes.sh`. `test/base-selection.sh` checks the base picked from
-the event.
+`test/check-outcomes.sh`. Three more run `scan.sh` directly:
+`test/base-selection.sh` checks the order in which it picks the base from the
+environment the event fills, `test/log-checks.sh` that an `ERR` line or a log
+it could not write fails the scan, and `test/upload-copy.sh` the copy it hands
+to the upload.
