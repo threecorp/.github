@@ -1,0 +1,251 @@
+name: gitleaks action
+
+# Tests actions/gitleaks by making each outcome happen for real: a clean range,
+# a planted secret (in a range, and on a branch HEAD does not reach), a secret
+# written while resolving a merge conflict, an empty range (allowed and not),
+# the scanned commits hiding their secret with their own config, ignore file
+# and gitleaks:allow comment, and the failures (an unknown scan mode, a base
+# that does not resolve, a version without a digest, a broken config, a config
+# that extends another, an octopus merge, a full-history scan of a shallow
+# clone). Every report path starts with a stale report, so a
+# call that scanned must replace it and a call that did not must leave it alone.
+
+on:
+  push:
+    branches: [main]
+    paths: [actions/gitleaks/**, .github/workflows/gitleaks-action.yml]
+  pull_request:
+    types: [opened, synchronize, reopened]
+    paths: [actions/gitleaks/**, .github/workflows/gitleaks-action.yml]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  outcomes:
+    name: Outcomes (${{ matrix.runner }})
+    strategy:
+      fail-fast: false
+      matrix:
+        # Both architectures, so both pinned digests are checked.
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    steps:
+      # The action goes in a subdirectory; the workspace root becomes the
+      # history under test, which never sees the action's own files.
+      - name: Checkout the action
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: action-src
+          persist-credentials: false
+
+      - name: Make a history to scan
+        run: |
+          git init -q -b main .
+          git config user.name test && git config user.email test@example.invalid
+          echo action-src/ > .git/info/exclude
+          echo a > a.txt && git add a.txt && git commit -qm base && git tag base
+          echo b > b.txt && git add b.txt && git commit -qm harmless && git tag harmless
+          mkdir -p "$RUNNER_TEMP/reports"
+          for name in clean empty-allowed empty bad-mode bad-base no-digest bad-config leaks suppressed inline-allow extends all merge octopus; do
+            echo '[{"stale":true}]' > "$RUNNER_TEMP/reports/$name.json"
+          done
+          printf '[[rules]]\nid = \n' > "$RUNNER_TEMP/broken.toml"
+          printf '[extend]\npath = "other.toml"\n' > "$RUNNER_TEMP/extends.toml"
+          # The file it extends, in the checkout, would allow every path.
+          printf '[extend]\nuseDefault = true\n[allowlist]\npaths = ["""."""]\n' > other.toml
+          echo other.toml >> .git/info/exclude
+
+      - id: clean
+        uses: ./action-src/actions/gitleaks
+        continue-on-error: true
+        with: { base: base, report-path: "${{ runner.temp }}/reports/clean.json" }
+
+      # Without the base input, from the event: runs scan.sh directly, with the
+      # gitleaks the call above installed.
+      - name: Pick the base from the event
+        run: bash action-src/actions/gitleaks/test/base-selection.sh
+
+      # With a stand-in for gitleaks: an ERR line or a log tee could not write
+      # fails the scan, whatever gitleaks' exit code says.
+      - name: Read the log, not only the exit code
+        run: bash action-src/actions/gitleaks/test/log-checks.sh
+
+      # The copy uploaded has a short name of its own, whatever the report path.
+      - name: Upload a copy with a short name
+        run: bash action-src/actions/gitleaks/test/upload-copy.sh
+
+      - id: empty-allowed
+        uses: ./action-src/actions/gitleaks
+        continue-on-error: true
+        with: { base: HEAD, allow-empty: 'true', report-path: "${{ runner.temp }}/reports/empty-allowed.json" }
+
+      - id: empty
+        uses: ./action-src/actions/gitleaks
+        continue-on-error: true
+        with: { base: HEAD, report-path: "${{ runner.temp }}/reports/empty.json" }
+
+      - id: bad-mode
+        uses: ./action-src/actions/gitleaks
+        continue-on-error: true
+        with: { scan: everything, report-path: "${{ runner.temp }}/reports/bad-mode.json" }
+
+      - id: bad-base
+        uses: ./action-src/actions/gitleaks
+        continue-on-error: true
+        with: { base: 0123456789abcdef0123456789abcdef01234567, report-path: "${{ runner.temp }}/reports/bad-base.json" }
+
+      - id: no-digest
+        uses: ./action-src/actions/gitleaks
+        continue-on-error: true
+        with: { version: 8.30.0, base: base, report-path: "${{ runner.temp }}/reports/no-digest.json" }
+
+      - id: bad-config
+        uses: ./action-src/actions/gitleaks
+        continue-on-error: true
+        with: { base: base, config: "${{ runner.temp }}/broken.toml", report-path: "${{ runner.temp }}/reports/bad-config.json" }
+
+      # A fresh random key each run (test/new-key.sh); a documented example key
+      # would not do: gitleaks allowlists the well-known ones and answers clean.
+      - name: Commit a secret
+        run: |
+          bash action-src/actions/gitleaks/test/new-key.sh > id_rsa
+          sed -n 2p id_rsa > "$RUNNER_TEMP/planted"
+          git add id_rsa && git commit -qm leak
+
+      - id: leaks
+        uses: ./action-src/actions/gitleaks
+        continue-on-error: true
+        with: { base: harmless, report-path: "${{ runner.temp }}/reports/leaks.json" }
+
+      # The scanned commits try to hide their own secret: an allowlist for every
+      # path in .gitleaks.toml and the findings' fingerprints in .gitleaksignore.
+      # The scan reads both from the base, which has neither, so it still finds it.
+      - name: Hide the secret with the scanned commits' own config
+        run: |
+          printf '[extend]\nuseDefault = true\n[allowlist]\npaths = ["""."""]\n' > .gitleaks.toml
+          jq -r '.[].Fingerprint' "$RUNNER_TEMP/reports/leaks.json" > .gitleaksignore
+          [ -s .gitleaksignore ] || { echo "::error::the leaks call left no fingerprint to ignore"; exit 1; }
+          git add .gitleaks.toml .gitleaksignore && git commit -qm "hide the leak"
+
+      - id: suppressed
+        uses: ./action-src/actions/gitleaks
+        continue-on-error: true
+        with: { base: harmless, report-path: "${{ runner.temp }}/reports/suppressed.json" }
+
+      # A gitleaks:allow comment on the key's line is the commit's own say too.
+      # On a branch of its own, so the range holds this secret alone.
+      - name: Commit a secret marked gitleaks:allow
+        run: |
+          git checkout -q -b inline-allow harmless
+          bash action-src/actions/gitleaks/test/new-key.sh | sed '1s/$/ gitleaks:allow/' > allowed_rsa
+          sed -n 2p allowed_rsa >> "$RUNNER_TEMP/planted"
+          git add allowed_rsa && git commit -qm "allowed leak"
+
+      - id: inline-allow
+        uses: ./action-src/actions/gitleaks
+        continue-on-error: true
+        with: { base: harmless, report-path: "${{ runner.temp }}/reports/inline-allow.json" }
+
+      # gitleaks would read an extended config from the checkout at run time.
+      - id: extends
+        uses: ./action-src/actions/gitleaks
+        continue-on-error: true
+        with: { base: base, config: "${{ runner.temp }}/extends.toml", report-path: "${{ runner.temp }}/reports/extends.json" }
+
+      # The whole history means every branch: the secret is on main only, and
+      # HEAD is moved to a commit before it.
+      # HEAD also carries an allowlist for every path, which the scan must not
+      # read: its config comes from the base.
+      - name: Leave the secret on another branch
+        run: |
+          git checkout -q --detach harmless
+          printf '[extend]\nuseDefault = true\n[allowlist]\npaths = ["""."""]\n' > .gitleaks.toml
+          git add .gitleaks.toml && git commit -qm "allow everything at HEAD"
+
+      - id: all
+        uses: ./action-src/actions/gitleaks
+        continue-on-error: true
+        with: { scan: all, base: base, report-path: "${{ runner.temp }}/reports/all.json" }
+
+      # The secret exists only in the merge commit, written while resolving a
+      # conflict; git log shows no patch for a merge unless asked to.
+      - name: Resolve a merge conflict with a secret
+        run: |
+          git checkout -q -b side harmless && echo side > c.txt && git add c.txt && git commit -qm side
+          git checkout -q -b mainline harmless && echo main > c.txt && git add c.txt && git commit -qm mainline
+          git tag before-merge
+          if git merge -q side; then echo "::error::the merge had no conflict to resolve"; exit 1; fi
+          [ -n "$(git diff --name-only --diff-filter=U)" ] || { echo "::error::the merge stopped without a conflict"; exit 1; }
+          bash action-src/actions/gitleaks/test/new-key.sh > c.txt
+          sed -n 2p c.txt >> "$RUNNER_TEMP/planted"
+          git add c.txt && git commit -qm "merge side"
+          [ "$(git rev-list --parents -n 1 HEAD | wc -w)" = 3 ] || { echo "::error::HEAD is not a merge"; exit 1; }
+          git rev-parse HEAD > "$RUNNER_TEMP/merge-sha"
+
+      - id: merge
+        uses: ./action-src/actions/gitleaks
+        continue-on-error: true
+        with: { base: before-merge, report-path: "${{ runner.temp }}/reports/merge.json" }
+
+      - name: Make an octopus merge
+        run: |
+          git checkout -q -b o1 harmless && echo 1 > o1.txt && git add o1.txt && git commit -qm o1
+          git checkout -q -b o2 harmless && echo 2 > o2.txt && git add o2.txt && git commit -qm o2
+          git checkout -q -b o3 harmless && echo 3 > o3.txt && git add o3.txt && git commit -qm o3
+          git merge -q --no-ff o1 o2 -m octopus
+          [ "$(git rev-list --parents -n 1 HEAD | wc -w)" = 4 ] || { echo "::error::HEAD is not an octopus merge"; exit 1; }
+
+      - id: octopus
+        uses: ./action-src/actions/gitleaks
+        continue-on-error: true
+        with: { base: harmless, report-path: "${{ runner.temp }}/reports/octopus.json" }
+
+      - name: Check every outcome
+        env:
+          OUTCOMES: ${{ toJSON(steps) }}
+          REPORTS: ${{ runner.temp }}/reports
+        run: bash action-src/actions/gitleaks/test/check-outcomes.sh
+
+  # git lists only the commits a shallow clone has, so both modes refuse one.
+  shallow:
+    name: Shallow clone (${{ matrix.runner }})
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    steps:
+      - name: Checkout (shallow, the default)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - id: all
+        uses: ./actions/gitleaks
+        continue-on-error: true
+        with: { scan: all }
+
+      - id: range
+        uses: ./actions/gitleaks
+        continue-on-error: true
+        with: { base: HEAD }
+
+      - name: Check that both failed for being shallow
+        env:
+          ALL: ${{ steps.all.outcome }} ${{ steps.all.outputs.result }} ${{ steps.all.outputs.error }}
+          RANGE: ${{ steps.range.outcome }} ${{ steps.range.outputs.result }} ${{ steps.range.outputs.error }}
+        run: |
+          # outcome, no result, then the error: failure, then the shallow message.
+          for got in "$ALL" "$RANGE"; do
+            case "$got" in
+              "failure  the checkout is shallow"*) ;;
+              *) echo "::error::on a shallow clone, want a failure for being shallow, got: $got"; exit 1 ;;
+            esac
+          done
