@@ -128,6 +128,7 @@ trusted_settings() {
     if from_trusted "${CONFIG:-.gitleaks.toml}" "$dir/gitleaks.toml"; then
         SETTINGS+=(--config "$dir/gitleaks.toml")
         # gitleaks opens an extended config at run time, from the checkout.
+        command -v python3 > /dev/null || fail "python3 is needed to read the config"
         [ -z "$(extend_path "$dir/gitleaks.toml")" ] ||
             fail "the config extends another file, which gitleaks would read from the checkout; put its rules in one file"
     elif [ -n "$CONFIG" ]; then
