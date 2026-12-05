@@ -57,6 +57,9 @@ jobs:
           done
           printf '[[rules]]\nid = \n' > "$RUNNER_TEMP/broken.toml"
           printf '[extend]\npath = "other.toml"\n' > "$RUNNER_TEMP/extends.toml"
+          # The file it extends, in the checkout, would allow every path.
+          printf '[extend]\nuseDefault = true\n[allowlist]\npaths = ["""."""]\n' > other.toml
+          echo other.toml >> .git/info/exclude
 
       - id: clean
         uses: ./action-src/actions/gitleaks

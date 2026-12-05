@@ -89,4 +89,9 @@ jq -e --arg sha "$merge_sha" 'any(.[]; .Commit == $sha and (.File == "c.txt" or 
     "$REPORTS/merge.json" > /dev/null ||
     problem merge "no finding in c.txt of the merge commit $merge_sha"
 
+# The full history reaches main's id_rsa, though HEAD is elsewhere; another
+# branch's key alone would not show it.
+jq -e 'any(.[]; .File == "id_rsa")' "$REPORTS/all.json" > /dev/null ||
+    problem all "no finding in id_rsa, the key on main"
+
 exit "$failed"

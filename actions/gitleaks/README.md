@@ -73,7 +73,8 @@ comments are not honoured: otherwise the commits under scan could hide their
 own secret. A path outside the checkout (a file the workflow writes) is read as
 it is. gitleaks runs outside the checkout, so a config that extends another
 file by a relative path fails the scan instead of reading that file from the
-checkout; keep the rules in one file. The
+checkout; keep the rules in one file. An absolute path there is read as
+written, so it must not point into the checkout. The
 workflow itself still comes from the pull request, so a required check that a
 pull request must not weaken also needs its workflow from a trusted commit.
 
