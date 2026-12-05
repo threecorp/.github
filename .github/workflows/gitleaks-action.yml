@@ -3,7 +3,8 @@ name: gitleaks action
 # Tests actions/gitleaks by making each outcome happen for real: a clean range,
 # a planted secret (in a range, and on a branch HEAD does not reach), a secret
 # written while resolving a merge conflict, an empty range (allowed and not),
-# and the failures (an unknown scan mode, a base that does not resolve, a
+# the scanned commits hiding their secret with their own config and ignore
+# file, and the failures (an unknown scan mode, a base that does not resolve, a
 # version without a digest, a broken config, an octopus merge, a full-history
 # scan of a shallow clone). Every report path starts with a stale report, so a
 # call that scanned must replace it and a call that did not must leave it alone.
@@ -50,7 +51,7 @@ jobs:
           echo a > a.txt && git add a.txt && git commit -qm base && git tag base
           echo b > b.txt && git add b.txt && git commit -qm harmless && git tag harmless
           mkdir -p "$RUNNER_TEMP/reports"
-          for name in clean empty-allowed empty bad-mode bad-base no-digest bad-config leaks all merge octopus; do
+          for name in clean empty-allowed empty bad-mode bad-base no-digest bad-config leaks suppressed all merge octopus; do
             echo '[{"stale":true}]' > "$RUNNER_TEMP/reports/$name.json"
           done
           printf '[[rules]]\nid = \n' > "$RUNNER_TEMP/broken.toml"
@@ -116,6 +117,21 @@ jobs:
         uses: ./action-src/actions/gitleaks
         continue-on-error: true
         with: { base: harmless, report-path: "${{ runner.temp }}/reports/leaks.json" }
+
+      # The scanned commits try to hide their own secret: an allowlist for every
+      # path in .gitleaks.toml and the findings' fingerprints in .gitleaksignore.
+      # The scan reads both from the base, which has neither, so it still finds it.
+      - name: Hide the secret with the scanned commits' own config
+        run: |
+          printf '[extend]\nuseDefault = true\n[allowlist]\npaths = ["""."""]\n' > .gitleaks.toml
+          jq -r '.[].Fingerprint' "$RUNNER_TEMP/reports/leaks.json" > .gitleaksignore
+          [ -s .gitleaksignore ] || { echo "::error::the leaks call left no fingerprint to ignore"; exit 1; }
+          git add .gitleaks.toml .gitleaksignore && git commit -qm "hide the leak"
+
+      - id: suppressed
+        uses: ./action-src/actions/gitleaks
+        continue-on-error: true
+        with: { base: harmless, report-path: "${{ runner.temp }}/reports/suppressed.json" }
 
       # The whole history means every branch: the secret is on main only, and
       # HEAD is moved to a commit before it.

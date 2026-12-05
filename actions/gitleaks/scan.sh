@@ -79,6 +79,45 @@ refuse_octopus() {
     [ -z "$octopus" ] || fail "an octopus merge is in the scanned commits, which gitleaks cannot scan; merge one branch at a time"
 }
 
+# from_trusted <path> <copy> writes <path> as the trusted commit has it to
+# <copy>, and fails when that commit has no such file. A path outside the
+# checkout is the workflow's own file, not the repository's, and is copied as
+# it is.
+from_trusted() {
+    local path=${1#"$(git rev-parse --show-toplevel)/"}
+    if [ "${path:0:1}" = / ]; then
+        cp "$path" "$2"
+    else
+        path=${path#./}
+        git cat-file -e "$TRUSTED_REF:$path" 2> /dev/null && git show "$TRUSTED_REF:$path" > "$2"
+    fi
+}
+
+# trusted_settings sets SETTINGS to gitleaks' config, ignore file and baseline,
+# read from the commit the range starts after (HEAD for the full history), and
+# turns off gitleaks:allow comments. Read from the checkout, they would be the
+# scanned commits' own: a pull request could add an allowlist, an ignore entry
+# or a comment for the secret it adds. gitleaks scans the git directory, not
+# the checkout, because it always reads the .gitleaksignore of the directory
+# it scans (cmd/root.go in 8.30.1), whatever --gitleaks-ignore-path says.
+trusted_settings() {
+    local dir="$RUNNER_TEMP/gitleaks-trusted"
+    TRUSTED_REF=${BASE_REF:-HEAD}
+    mkdir -p "$dir"
+    SETTINGS=(--ignore-gitleaks-allow --gitleaks-ignore-path "$dir/.gitleaksignore")
+    from_trusted .gitleaksignore "$dir/.gitleaksignore" || : > "$dir/.gitleaksignore"
+    if from_trusted "${CONFIG:-.gitleaks.toml}" "$dir/gitleaks.toml"; then
+        SETTINGS+=(--config "$dir/gitleaks.toml")
+    elif [ -n "$CONFIG" ]; then
+        fail "the config $CONFIG is not in $TRUSTED_REF, the commit the scan trusts"
+    fi
+    if [ -n "$BASELINE" ]; then
+        from_trusted "$BASELINE" "$dir/baseline.json" ||
+            fail "the baseline $BASELINE is not in $TRUSTED_REF, the commit the scan trusts"
+        SETTINGS+=(--baseline-path "$dir/baseline.json")
+    fi
+}
+
 # run_gitleaks sets CODE to gitleaks' exit code. It scans with the remerge
 # diff, so a line written while resolving a merge conflict is scanned too (git
 # log shows no patch for a merge by default). A log with an ERR line, or one
@@ -86,10 +125,8 @@ refuse_octopus() {
 # git log fails and only logs the error.
 run_gitleaks() {
     local log="$RUNNER_TEMP/gitleaks.log" tee_code err_line
-    local args=(git . --log-opts="--diff-merges=remerge $RANGE" --redact --no-banner --no-color --verbose
-        --exit-code "$LEAKS_EXIT" --report-format json --report-path "$REPORT_PATH")
-    [ -z "$CONFIG" ] || args+=(--config "$CONFIG")
-    [ -z "$BASELINE" ] || args+=(--baseline-path "$BASELINE")
+    local args=(git "$(git rev-parse --absolute-git-dir)" --log-opts="--diff-merges=remerge $RANGE" --redact --no-banner --no-color --verbose
+        --exit-code "$LEAKS_EXIT" --report-format json --report-path "$REPORT_PATH" "${SETTINGS[@]}")
     set +e
     "$GITLEAKS" "${args[@]}" 2>&1 | tee "$log"
     CODE=${PIPESTATUS[0]} tee_code=${PIPESTATUS[1]}
@@ -116,7 +153,7 @@ count_findings() {
     # tells them apart and stays short however long the path is.
     slug=$(printf '%s' "$REPORT_PATH" | sha256sum | cut -c1-12)
     upload="$RUNNER_TEMP/gitleaks-upload/$slug.json"
-    mkdir -p "$RUNNER_TEMP/gitleaks-upload" && cp "$REPORT_PATH" "$upload" ||
+    { mkdir -p "$RUNNER_TEMP/gitleaks-upload" && cp "$REPORT_PATH" "$upload"; } ||
         fail "could not copy the report to $upload for upload"
     output slug "$slug"
     output upload "$upload"
@@ -133,6 +170,7 @@ main() {
     esac
     set_range
     refuse_octopus
+    trusted_settings
     # A report left by an earlier run must not count as this run's.
     rm -f "$REPORT_PATH"
     run_gitleaks

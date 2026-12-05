@@ -20,6 +20,7 @@ bad-base      failure -     stale      cannot resolve the base
 no-digest     failure -     stale      -
 bad-config    failure -     gone       gitleaks failed
 leaks         failure leaks leaks      secrets found
+suppressed    failure leaks leaks      secrets found
 all           failure leaks leaks      secrets found
 merge         failure leaks leaks      secrets found
 octopus       failure -     stale      an octopus merge

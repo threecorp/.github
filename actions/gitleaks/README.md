@@ -42,8 +42,8 @@ Pin the action to a full commit SHA, as for any third-party action.
 | `scan` | `range` | `range`: the commits after the base, up to the checked-out `HEAD`. `all`: every commit `git log --all` reaches in the clone (the fetched branches, tags and other refs) |
 | `base` | (see below) | Commit the range starts after |
 | `allow-empty` | `false` | Let an empty range pass as `result=empty` |
-| `config` | (none) | gitleaks config; otherwise `.gitleaks.toml`, otherwise the built-in rules |
-| `baseline` | (none) | gitleaks JSON report of known findings to ignore |
+| `config` | (none) | gitleaks config; otherwise `.gitleaks.toml`, otherwise the built-in rules (see below) |
+| `baseline` | (none) | gitleaks JSON report of known findings to ignore (see below) |
 | `report-path` | `$RUNNER_TEMP/gitleaks-report.json` | Where the JSON report goes |
 
 Without `base`, the range starts after the pull request's base, then the commit
@@ -66,13 +66,13 @@ already read.
 ## False positives
 
 Add the finding's fingerprint, with the reason in a comment, to `.gitleaksignore`
-at the repository root. The config and the ignore file are read from the
-checked-out commit, so a pull request can change them, as it can change the workflow
-that calls this action, and a `gitleaks:allow` comment on a line skips it. The
-check therefore tells an honest author about a leak; it does not stop an author
-who means to hide one. For a required check that must stop that author too,
-take the workflow, the config and the ignore file from a trusted commit and run
-gitleaks with `--ignore-gitleaks-allow`, which this action does not pass.
+at the repository root, and merge that first. The config, the baseline and the
+ignore file are read from the commit the range starts after (`HEAD` for
+`scan: all`), not from the checkout, and `gitleaks:allow` comments are not
+honoured: otherwise the commits under scan could hide their own secret. A path
+outside the checkout (a file the workflow writes) is read as it is. The
+workflow itself still comes from the pull request, so a required check that a
+pull request must not weaken also needs its workflow from a trusted commit.
 
 ## Tests
 

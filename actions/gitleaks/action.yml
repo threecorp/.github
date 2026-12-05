@@ -27,10 +27,10 @@ inputs:
     description: true lets a range with no commit pass as result=empty. By default it fails, because nothing was scanned.
     default: 'false'
   config:
-    description: gitleaks config file. Empty lets gitleaks use the repository's .gitleaks.toml, or its built-in rules.
+    description: gitleaks config file, read from the base commit unless outside the checkout. Empty uses the base commit's .gitleaks.toml, or the built-in rules.
     default: ''
   baseline:
-    description: gitleaks JSON report whose findings are known and ignored. Empty uses none.
+    description: gitleaks JSON report whose findings are known and ignored, read like config. Empty uses none.
     default: ''
   report-path:
     description: Where to write the JSON report (values redacted). Empty writes it under the runner's temp directory.
