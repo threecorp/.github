@@ -157,8 +157,13 @@ jobs:
 
       # The whole history means every branch: the secret is on main only, and
       # HEAD is moved to a commit before it.
+      # HEAD also carries an allowlist for every path, which the scan must not
+      # read: its config comes from the base.
       - name: Leave the secret on another branch
-        run: git checkout -q --detach harmless
+        run: |
+          git checkout -q --detach harmless
+          printf '[extend]\nuseDefault = true\n[allowlist]\npaths = ["""."""]\n' > .gitleaks.toml
+          git add .gitleaks.toml && git commit -qm "allow everything at HEAD"
 
       - id: all
         uses: ./action-src/actions/gitleaks

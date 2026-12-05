@@ -71,8 +71,9 @@ ignore file are read from the commit the range starts after (for `scan: all`,
 the one a range would start after), not from the checkout, and `gitleaks:allow`
 comments are not honoured: otherwise the commits under scan could hide their
 own secret. A path outside the checkout (a file the workflow writes) is read as
-it is. A config that extends another file is refused, since gitleaks would
-read that file from the checkout. The
+it is. gitleaks runs outside the checkout, so a config that extends another
+file by a relative path fails the scan instead of reading that file from the
+checkout; keep the rules in one file. The
 workflow itself still comes from the pull request, so a required check that a
 pull request must not weaken also needs its workflow from a trusted commit.
 

@@ -16,6 +16,7 @@ set -euo pipefail
 
 LEAKS_EXIT=2 # gitleaks' own failures also exit 1, so the leaks get a code of their own
 ZERO_SHA=0000000000000000000000000000000000000000
+TRUSTED_DIR="$RUNNER_TEMP/gitleaks-trusted"
 
 fail() {
     echo "::error::$*"
@@ -93,19 +94,6 @@ from_trusted() {
     fi
 }
 
-# extend_path prints the [extend] path of a gitleaks config, if it has one. A
-# config that does not parse prints nothing; gitleaks reports it.
-extend_path() {
-    python3 - "$1" << 'PY'
-import sys, tomllib
-try:
-    config = tomllib.load(open(sys.argv[1], "rb"))
-except (OSError, tomllib.TOMLDecodeError):
-    sys.exit(0)
-print(config.get("extend", {}).get("path", ""))
-PY
-}
-
 # trusted_settings sets SETTINGS to gitleaks' config, ignore file and baseline,
 # read from the commit a range would start after (for the full history too: a
 # pull request's HEAD is the commits under scan), and turns off gitleaks:allow
@@ -115,7 +103,7 @@ PY
 # the checkout, because it always reads the .gitleaksignore of the directory
 # it scans (cmd/root.go in 8.30.1), whatever --gitleaks-ignore-path says.
 trusted_settings() {
-    local dir="$RUNNER_TEMP/gitleaks-trusted"
+    local dir=$TRUSTED_DIR
     if [ "$SCAN" = all ]; then
         range_base
         git rev-parse --verify --quiet "$BASE_REF^{commit}" > /dev/null ||
@@ -127,10 +115,6 @@ trusted_settings() {
     from_trusted .gitleaksignore "$dir/.gitleaksignore" || : > "$dir/.gitleaksignore"
     if from_trusted "${CONFIG:-.gitleaks.toml}" "$dir/gitleaks.toml"; then
         SETTINGS+=(--config "$dir/gitleaks.toml")
-        # gitleaks opens an extended config at run time, from the checkout.
-        command -v python3 > /dev/null || fail "python3 is needed to read the config"
-        [ -z "$(extend_path "$dir/gitleaks.toml")" ] ||
-            fail "the config extends another file, which gitleaks would read from the checkout; put its rules in one file"
     elif [ -n "$CONFIG" ]; then
         fail "the config $CONFIG is not in $TRUSTED_REF, the commit the scan trusts"
     fi
@@ -145,13 +129,15 @@ trusted_settings() {
 # diff, so a line written while resolving a merge conflict is scanned too (git
 # log shows no patch for a merge by default). A log with an ERR line, or one
 # tee could not finish, counts as gitleaks failing: gitleaks exits 0 when
-# git log fails and only logs the error.
+# git log fails and only logs the error. gitleaks runs in the directory of the
+# trusted copies: it opens a config's [extend] path at run time, relative to
+# where it runs, and in the checkout that file would be the scanned commits'.
 run_gitleaks() {
     local log="$RUNNER_TEMP/gitleaks.log" tee_code err_line
     local args=(git "$(git rev-parse --absolute-git-dir)" --log-opts="--diff-merges=remerge $RANGE" --redact --no-banner --no-color --verbose
         --exit-code "$LEAKS_EXIT" --report-format json --report-path "$REPORT_PATH" "${SETTINGS[@]}")
     set +e
-    "$GITLEAKS" "${args[@]}" 2>&1 | tee "$log"
+    (cd "$TRUSTED_DIR" && "$GITLEAKS" "${args[@]}") 2>&1 | tee "$log"
     CODE=${PIPESTATUS[0]} tee_code=${PIPESTATUS[1]}
     grep -q ' ERR ' "$log"
     err_line=$? # 0 = an ERR line, 1 = none, 2 = the log could not be read
@@ -191,6 +177,9 @@ main() {
     case "$REPORT_PATH" in
         *[$'\n'*?[]* | '' | -) fail "report-path must be one file path without newlines or the characters * ? [" ;;
     esac
+    # gitleaks runs in another directory (run_gitleaks), so relative paths are made absolute.
+    [ "${REPORT_PATH:0:1}" = / ] || REPORT_PATH="$PWD/$REPORT_PATH"
+    case "$GITLEAKS" in */*) [ "${GITLEAKS:0:1}" = / ] || GITLEAKS="$PWD/$GITLEAKS" ;; esac
     set_range
     refuse_octopus
     trusted_settings
