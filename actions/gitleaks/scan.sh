@@ -1,0 +1,126 @@
+#!/usr/bin/env bash
+# Runs gitleaks on the commits of this checkout and writes the action's
+# outputs (result, findings, report-made) to $GITHUB_OUTPUT.
+#
+# Outcomes, kept apart so a scan that did not happen never reads as clean:
+#   result=clean   gitleaks exited 0 (no secret in the scanned commits)
+#   result=leaks   gitleaks exited 2 (secrets found); this script exits 1
+#   result=empty   the range has no commit; exits 1 unless ALLOW_EMPTY=true
+#   no result      anything else (bad input, git failed, gitleaks failed); exits non-zero
+#
+# Inputs come from the environment (see action.yml): SCAN, BASE, PR_BASE,
+# PUSH_BEFORE, DEFAULT_BRANCH, ALLOW_EMPTY, CONFIG, BASELINE, REPORT_PATH,
+# GITLEAKS (the binary).
+set -euo pipefail
+
+LEAKS_EXIT=2 # gitleaks' own failures also exit 1, so the leaks get a code of their own
+ZERO_SHA=0000000000000000000000000000000000000000
+
+fail() {
+    echo "::error::$*"
+    exit 1
+}
+
+output() {
+    echo "$1=$2" >> "$GITHUB_OUTPUT"
+}
+
+# range_base sets BASE_REF to the commit the range starts after: the input,
+# then the pull request's base, then the commit before a push (not on a new
+# branch, whose "before" is all zeros), then the default branch.
+range_base() {
+    local candidate
+    for candidate in "$BASE" "$PR_BASE" "$PUSH_BEFORE"; do
+        if [ -n "$candidate" ] && [ "$candidate" != "$ZERO_SHA" ]; then
+            BASE_REF=$candidate
+            return
+        fi
+    done
+    [ -n "$DEFAULT_BRANCH" ] || fail "no base for the range: give the base input"
+    BASE_REF="origin/$DEFAULT_BRANCH"
+}
+
+# set_range sets RANGE to the `git log` range to scan, or to HEAD for the full
+# history. A range with no commit stops here: zero commits scanned is not clean.
+set_range() {
+    if [ "$SCAN" = all ]; then
+        [ "$(git rev-parse --is-shallow-repository)" = false ] ||
+            fail "scan: all needs the full history; check out with fetch-depth: 0"
+        RANGE=HEAD
+        return
+    fi
+    range_base
+    git rev-parse --verify --quiet "$BASE_REF^{commit}" > /dev/null ||
+        fail "cannot resolve the base $BASE_REF; check out with fetch-depth: 0"
+    # Kept in a variable first: inside [ -z "$(...)" ] a failing rev-list would read as empty.
+    local commits
+    commits=$(git rev-list "$BASE_REF..HEAD") || fail "git rev-list failed on $BASE_REF..HEAD"
+    if [ -z "$commits" ]; then
+        output result empty
+        [ "$ALLOW_EMPTY" = true ] || fail "no commit in $BASE_REF..HEAD, so nothing was scanned (set allow-empty to accept this)"
+        echo "No commit in $BASE_REF..HEAD; nothing scanned."
+        exit 0
+    fi
+    RANGE="$BASE_REF..HEAD"
+}
+
+# refuse_octopus stops a scan that holds a merge of three or more branches:
+# git has no remerge diff for one, so the lines it adds would go unscanned.
+refuse_octopus() {
+    local octopus
+    octopus=$(git rev-list --min-parents=3 "$RANGE") || fail "git rev-list failed looking for octopus merges"
+    [ -z "$octopus" ] || fail "an octopus merge is in the scanned commits, which gitleaks cannot scan; merge one branch at a time"
+}
+
+# run_gitleaks sets CODE to gitleaks' exit code. It scans with the remerge
+# diff, so a line written while resolving a merge conflict is scanned too (git
+# log shows no patch for a merge by default). A log with an ERR line, or one
+# tee could not finish, counts as gitleaks failing: gitleaks exits 0 when
+# git log fails and only logs the error.
+run_gitleaks() {
+    local log="$RUNNER_TEMP/gitleaks.log" tee_code err_line
+    local args=(git . --log-opts="--diff-merges=remerge $RANGE" --redact --no-banner --no-color --verbose
+        --exit-code "$LEAKS_EXIT" --report-format json --report-path "$REPORT_PATH")
+    [ -z "$CONFIG" ] || args+=(--config "$CONFIG")
+    [ -z "$BASELINE" ] || args+=(--baseline-path "$BASELINE")
+    set +e
+    "$GITLEAKS" "${args[@]}" 2>&1 | tee "$log"
+    CODE=${PIPESTATUS[0]} tee_code=${PIPESTATUS[1]}
+    grep -q ' ERR ' "$log"
+    err_line=$? # 0 = an ERR line, 1 = none, 2 = the log could not be read
+    set -e
+    if [ "$err_line" != 1 ] || [ "$tee_code" != 0 ]; then
+        echo "gitleaks wrote an ERR line or its log is incomplete (exit $CODE)."
+        [ "$CODE" != 0 ] || CODE=1
+    fi
+}
+
+# count_findings checks that this run's report is a JSON array and writes its length.
+count_findings() {
+    [ -s "$REPORT_PATH" ] || return 0
+    output report-made true
+    local count
+    count=$(jq -e 'if type == "array" then length else error("not an array") end' "$REPORT_PATH") ||
+        fail "the report $REPORT_PATH is not a JSON array"
+    output findings "$count"
+}
+
+main() {
+    case "$SCAN" in
+        range | all) ;;
+        *) fail "scan must be range or all, not '$SCAN'" ;;
+    esac
+    set_range
+    refuse_octopus
+    # A report left by an earlier run must not count as this run's.
+    rm -f "$REPORT_PATH"
+    run_gitleaks
+    count_findings
+    case "$CODE" in
+        0) output result clean; echo "No secrets in $RANGE." ;;
+        "$LEAKS_EXIT") output result leaks; fail "secrets found (values redacted above and in the report); rotate them, then remove them from the history" ;;
+        *) fail "gitleaks failed (exit $CODE); the commits were not scanned, which is not clean" ;;
+    esac
+}
+
+main
