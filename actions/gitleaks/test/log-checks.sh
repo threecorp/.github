@@ -26,7 +26,11 @@ expect_failure() {
 
 expect_failure err-and-clean "$WORK" 0 '5:34PM ERR git log failed'
 expect_failure err-and-leaks "$WORK" 2 '5:34PM ERR git log failed'
-# A log tee cannot write (its directory does not exist) is not a log to trust.
-expect_failure tee-failed "$WORK/missing" 0 '5:34PM INF no leaks found'
+# A log tee cannot write is not a log to trust, even when the file left there
+# (read-only, from before) reads clean.
+mkdir -p "$WORK/readonly"
+echo '5:34PM INF no leaks found' > "$WORK/readonly/gitleaks.log"
+chmod 444 "$WORK/readonly/gitleaks.log"
+expect_failure tee-failed "$WORK/readonly" 0 '5:34PM INF no leaks found'
 
 exit "$failed"

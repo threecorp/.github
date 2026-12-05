@@ -51,18 +51,24 @@ before a push (not on a new branch), then `origin/<default branch>`.
 
 ## Outputs
 
-`result` (above), `error` (why it failed), `findings` (the number of findings in this run's report) and
+`result` (above), `error` (why the scan step failed or found leaks; empty when
+the install failed), `findings` (the number of findings in this run's report) and
 `artifact-id` (the uploaded report, kept 7 days). Only a report this run wrote,
 and only once it reads as one JSON array, is uploaded; a report left by an
 earlier run is removed before the scan. A log with an `ERR` line counts as a
 failed scan even when gitleaks also found secrets.
+
+The report names the file, line and commit of each finding, with the commit
+message and author; the value is redacted. Anyone who can read the repository
+can download it, so it shows nothing its history does not.
 
 ## False positives
 
 Add the finding's fingerprint, with the reason in a comment, to `.gitleaksignore`
 at the repository root. The config and the ignore file are read from the
 checked-out commit, so a pull request can change them, as it can change the workflow
-that calls this action.
+that calls this action. For a required check that a pull request must not
+weaken, take the workflow, the config and the ignore file from a trusted commit.
 
 ## Tests
 

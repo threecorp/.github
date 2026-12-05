@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Runs gitleaks on the commits of this checkout and writes the action's
-# outputs (result, findings, report-made) to $GITHUB_OUTPUT.
+# outputs (result, findings, error, and the copy to upload) to $GITHUB_OUTPUT.
 #
 # Outcomes, kept apart so a scan that did not happen never reads as clean
 # (a failure also writes its message to the output `error`):
@@ -102,15 +102,23 @@ run_gitleaks() {
     fi
 }
 
-# count_findings checks that this run's report is one JSON array, writes its
-# length, and only then marks it for upload: a broken file is not uploaded.
+# count_findings checks that this run's report is one JSON array and writes
+# its length. Only then is the report copied for upload, into a directory of
+# this action's own under a name made of letters and digits: the upload reads
+# its path as a pattern and trims it, so it never sees the caller's path.
 count_findings() {
     [ -s "$REPORT_PATH" ] || return 0
-    local count
+    local count slug upload
     count=$(jq -se 'if length == 1 and (.[0] | type) == "array" then .[0] | length else error("not one array") end' "$REPORT_PATH") ||
         fail "the report $REPORT_PATH is not a JSON array"
     output findings "$count"
-    output report-made true
+    # Two calls in one job need two artifact names; the report path tells them apart.
+    slug=$(printf '%s' "$REPORT_PATH" | tr -c 'A-Za-z0-9' '-' | sed 's/^-*//')
+    upload="$RUNNER_TEMP/gitleaks-upload/$slug.json"
+    mkdir -p "$RUNNER_TEMP/gitleaks-upload"
+    cp "$REPORT_PATH" "$upload"
+    output slug "$slug"
+    output upload "$upload"
 }
 
 main() {
@@ -118,14 +126,10 @@ main() {
         range | all) ;;
         *) fail "scan must be range or all, not '$SCAN'" ;;
     esac
-    # The path goes to $GITHUB_OUTPUT and to the upload as a pattern, and "-"
-    # is gitleaks' stdout: only one plain file path is taken.
+    # "-" is gitleaks' stdout; a newline or a glob character has no place in a file path.
     case "$REPORT_PATH" in
         *[$'\n'*?[]* | '' | -) fail "report-path must be one file path without newlines or the characters * ? [" ;;
     esac
-    # Two calls in one job need two artifact names; the report path tells them apart.
-    output report "$REPORT_PATH"
-    output slug "$(printf '%s' "$REPORT_PATH" | tr -c 'A-Za-z0-9' '-' | sed 's/^-*//')"
     set_range
     refuse_octopus
     # A report left by an earlier run must not count as this run's.

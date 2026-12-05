@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Checks which commit scan.sh starts the range after when the base input is
-# empty: the pull request's base, then the commit before a push (not when it
-# is all zeros, as on a new branch), then the default branch. Run it in the
+# Checks the order in scan.sh that picks the commit the range starts after when
+# the base input is empty: the pull request's base, then the commit before a
+# push (not when it is all zeros, as on a new branch), then the default branch.
+# It sets the environment action.yml fills from the event; no event is sent. Run it in the
 # test history of the gitleaks-action workflow, with HEAD at tag harmless.
 set -euo pipefail
 

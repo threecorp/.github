@@ -44,7 +44,7 @@ outputs:
     description: Number of findings in this run's report.
     value: ${{ steps.scan.outputs.findings }}
   error:
-    description: Why the scan failed or found leaks, when it did.
+    description: Why the scan step failed or found leaks, when it did. Empty when the install step failed.
     value: ${{ steps.scan.outputs.error }}
   artifact-id:
     description: ID of the uploaded report artifact. Empty when this run wrote no report.
@@ -80,11 +80,11 @@ runs:
     # file on disk, if any, is an earlier run's and must not be uploaded.
     - name: Upload the report
       id: upload
-      if: always() && steps.scan.outputs.report-made == 'true'
+      if: always() && steps.scan.outputs.upload != ''
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
         # runner.arch tells two legs of a matrix apart; the slug, two calls in one job.
         name: gitleaks-${{ github.job }}-${{ runner.arch }}-${{ github.run_id }}-${{ github.run_attempt }}-${{ steps.scan.outputs.slug }}
-        path: ${{ steps.scan.outputs.report }}
+        path: ${{ steps.scan.outputs.upload }}
         retention-days: 7
         if-no-files-found: error
