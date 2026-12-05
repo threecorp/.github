@@ -93,21 +93,43 @@ from_trusted() {
     fi
 }
 
+# extend_path prints the [extend] path of a gitleaks config, if it has one. A
+# config that does not parse prints nothing; gitleaks reports it.
+extend_path() {
+    python3 - "$1" << 'PY'
+import sys, tomllib
+try:
+    config = tomllib.load(open(sys.argv[1], "rb"))
+except (OSError, tomllib.TOMLDecodeError):
+    sys.exit(0)
+print(config.get("extend", {}).get("path", ""))
+PY
+}
+
 # trusted_settings sets SETTINGS to gitleaks' config, ignore file and baseline,
-# read from the commit the range starts after (HEAD for the full history), and
-# turns off gitleaks:allow comments. Read from the checkout, they would be the
+# read from the commit a range would start after (for the full history too: a
+# pull request's HEAD is the commits under scan), and turns off gitleaks:allow
+# comments. Read from the checkout, they would be the
 # scanned commits' own: a pull request could add an allowlist, an ignore entry
 # or a comment for the secret it adds. gitleaks scans the git directory, not
 # the checkout, because it always reads the .gitleaksignore of the directory
 # it scans (cmd/root.go in 8.30.1), whatever --gitleaks-ignore-path says.
 trusted_settings() {
     local dir="$RUNNER_TEMP/gitleaks-trusted"
-    TRUSTED_REF=${BASE_REF:-HEAD}
+    if [ "$SCAN" = all ]; then
+        range_base
+        git rev-parse --verify --quiet "$BASE_REF^{commit}" > /dev/null ||
+            fail "cannot resolve the base $BASE_REF, whose config the full-history scan reads; give the base input"
+    fi
+    TRUSTED_REF=$BASE_REF
     mkdir -p "$dir"
     SETTINGS=(--ignore-gitleaks-allow --gitleaks-ignore-path "$dir/.gitleaksignore")
     from_trusted .gitleaksignore "$dir/.gitleaksignore" || : > "$dir/.gitleaksignore"
     if from_trusted "${CONFIG:-.gitleaks.toml}" "$dir/gitleaks.toml"; then
         SETTINGS+=(--config "$dir/gitleaks.toml")
+        # gitleaks opens an extended config at run time, from the checkout.
+        [ -z "$(extend_path "$dir/gitleaks.toml")" ] ||
+            fail "the config extends another file, which gitleaks would read from the checkout; put its rules in one file"
     elif [ -n "$CONFIG" ]; then
         fail "the config $CONFIG is not in $TRUSTED_REF, the commit the scan trusts"
     fi

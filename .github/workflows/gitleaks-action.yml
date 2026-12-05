@@ -3,10 +3,11 @@ name: gitleaks action
 # Tests actions/gitleaks by making each outcome happen for real: a clean range,
 # a planted secret (in a range, and on a branch HEAD does not reach), a secret
 # written while resolving a merge conflict, an empty range (allowed and not),
-# the scanned commits hiding their secret with their own config and ignore
-# file, and the failures (an unknown scan mode, a base that does not resolve, a
-# version without a digest, a broken config, an octopus merge, a full-history
-# scan of a shallow clone). Every report path starts with a stale report, so a
+# the scanned commits hiding their secret with their own config, ignore file
+# and gitleaks:allow comment, and the failures (an unknown scan mode, a base
+# that does not resolve, a version without a digest, a broken config, a config
+# that extends another, an octopus merge, a full-history scan of a shallow
+# clone). Every report path starts with a stale report, so a
 # call that scanned must replace it and a call that did not must leave it alone.
 
 on:
@@ -51,10 +52,11 @@ jobs:
           echo a > a.txt && git add a.txt && git commit -qm base && git tag base
           echo b > b.txt && git add b.txt && git commit -qm harmless && git tag harmless
           mkdir -p "$RUNNER_TEMP/reports"
-          for name in clean empty-allowed empty bad-mode bad-base no-digest bad-config leaks suppressed all merge octopus; do
+          for name in clean empty-allowed empty bad-mode bad-base no-digest bad-config leaks suppressed inline-allow extends all merge octopus; do
             echo '[{"stale":true}]' > "$RUNNER_TEMP/reports/$name.json"
           done
           printf '[[rules]]\nid = \n' > "$RUNNER_TEMP/broken.toml"
+          printf '[extend]\npath = "other.toml"\n' > "$RUNNER_TEMP/extends.toml"
 
       - id: clean
         uses: ./action-src/actions/gitleaks
@@ -133,6 +135,26 @@ jobs:
         continue-on-error: true
         with: { base: harmless, report-path: "${{ runner.temp }}/reports/suppressed.json" }
 
+      # A gitleaks:allow comment on the key's line is the commit's own say too.
+      # On a branch of its own, so the range holds this secret alone.
+      - name: Commit a secret marked gitleaks:allow
+        run: |
+          git checkout -q -b inline-allow harmless
+          bash action-src/actions/gitleaks/test/new-key.sh | sed '1s/$/ gitleaks:allow/' > allowed_rsa
+          sed -n 2p allowed_rsa >> "$RUNNER_TEMP/planted"
+          git add allowed_rsa && git commit -qm "allowed leak"
+
+      - id: inline-allow
+        uses: ./action-src/actions/gitleaks
+        continue-on-error: true
+        with: { base: harmless, report-path: "${{ runner.temp }}/reports/inline-allow.json" }
+
+      # gitleaks would read an extended config from the checkout at run time.
+      - id: extends
+        uses: ./action-src/actions/gitleaks
+        continue-on-error: true
+        with: { base: base, config: "${{ runner.temp }}/extends.toml", report-path: "${{ runner.temp }}/reports/extends.json" }
+
       # The whole history means every branch: the secret is on main only, and
       # HEAD is moved to a commit before it.
       - name: Leave the secret on another branch
@@ -141,7 +163,7 @@ jobs:
       - id: all
         uses: ./action-src/actions/gitleaks
         continue-on-error: true
-        with: { scan: all, report-path: "${{ runner.temp }}/reports/all.json" }
+        with: { scan: all, base: base, report-path: "${{ runner.temp }}/reports/all.json" }
 
       # The secret exists only in the merge commit, written while resolving a
       # conflict; git log shows no patch for a merge unless asked to.

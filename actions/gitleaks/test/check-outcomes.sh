@@ -21,6 +21,8 @@ no-digest     failure -     stale      -
 bad-config    failure -     gone       gitleaks failed
 leaks         failure leaks leaks      secrets found
 suppressed    failure leaks leaks      secrets found
+inline-allow  failure leaks leaks      secrets found
+extends       failure -     stale      the config extends
 all           failure leaks leaks      secrets found
 merge         failure leaks leaks      secrets found
 octopus       failure -     stale      an octopus merge
