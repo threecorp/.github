@@ -18,6 +18,7 @@ bad-base      failure -     stale
 no-digest     failure -     stale
 bad-config    failure -     gone
 leaks         failure leaks leaks
+all           failure leaks leaks
 merge         failure leaks leaks
 octopus       failure -     stale
 "

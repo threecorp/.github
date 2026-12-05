@@ -40,13 +40,14 @@ range_base() {
     BASE_REF="origin/$DEFAULT_BRANCH"
 }
 
-# set_range sets RANGE to the `git log` range to scan, or to HEAD for the full
-# history. A range with no commit stops here: zero commits scanned is not clean.
+# set_range sets RANGE to the `git log` range to scan, or to --all (every
+# branch and tag, as gitleaks scans by default) for the full history. A range
+# with no commit stops here: zero commits scanned is not clean.
 set_range() {
     if [ "$SCAN" = all ]; then
         [ "$(git rev-parse --is-shallow-repository)" = false ] ||
             fail "scan: all needs the full history; check out with fetch-depth: 0"
-        RANGE=HEAD
+        RANGE=--all
         return
     fi
     range_base
@@ -117,7 +118,7 @@ main() {
     run_gitleaks
     count_findings
     case "$CODE" in
-        0) output result clean; echo "No secrets in $RANGE." ;;
+        0) output result clean; echo "No secrets in the commits of $RANGE." ;;
         "$LEAKS_EXIT") output result leaks; fail "secrets found (values redacted above and in the report); rotate them, then remove them from the history" ;;
         *) fail "gitleaks failed (exit $CODE); the commits were not scanned, which is not clean" ;;
     esac
