@@ -20,8 +20,12 @@ parents) fails, because git has no remerge diff for it.
 permissions:
   contents: read
 steps:
-  - uses: actions/checkout@<sha> # fetch-depth 0: the range needs its base commit
+  - uses: actions/checkout@<sha>
     with:
+      # The pull request's own head, not the merge commit GitHub makes for it.
+      ref: ${{ github.event.pull_request.head.sha }}
+      # The whole history: a shallow clone is refused, since its missing
+      # commits would go unscanned.
       fetch-depth: 0
       persist-credentials: false
   - uses: threecorp/.github/actions/gitleaks@<sha>
@@ -35,7 +39,7 @@ Pin the action to a full commit SHA, as for any third-party action.
 |---|---|---|
 | `version` | `8.30.1` | gitleaks version |
 | `sha256` | (pinned) | SHA-256 of the linux archive; required for any other version |
-| `scan` | `range` | `range`: the commits after the base. `all`: the whole history (refuses a shallow clone) |
+| `scan` | `range` | `range`: the commits after the base, up to the checked-out `HEAD`. `all`: every commit of every branch and tag |
 | `base` | (see below) | Commit the range starts after |
 | `allow-empty` | `false` | Let an empty range pass as `result=empty` |
 | `config` | (none) | gitleaks config; otherwise `.gitleaks.toml`, otherwise the built-in rules |
@@ -48,17 +52,22 @@ before a push (not on a new branch), then `origin/<default branch>`.
 ## Outputs
 
 `result` (above), `findings` (the number of findings in this run's report) and
-`artifact-id` (the uploaded report, kept 7 days). Only a report this run wrote
-is uploaded; a report left by an earlier run is removed before the scan.
+`artifact-id` (the uploaded report, kept 7 days). Only a report this run wrote,
+and only once it reads as one JSON array, is uploaded; a report left by an
+earlier run is removed before the scan. A log with an `ERR` line counts as a
+failed scan even when gitleaks also found secrets.
 
 ## False positives
 
 Add the finding's fingerprint, with the reason in a comment, to `.gitleaksignore`
-at the repository root.
+at the repository root. The config and the ignore file are read from the
+checked-out commit, so a pull request can change them, as it can change the workflow
+that calls this action.
 
 ## Tests
 
 `.github/workflows/gitleaks-action.yml` makes every outcome happen on both
 x64 and arm64 runners: it commits a freshly generated key and a secret written
 while resolving a merge, and checks the outputs and the reports with
-`test/check-outcomes.sh`.
+`test/check-outcomes.sh`. `test/base-selection.sh` checks the base picked from
+the event.

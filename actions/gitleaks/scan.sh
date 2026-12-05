@@ -41,18 +41,20 @@ range_base() {
 }
 
 # set_range sets RANGE to the `git log` range to scan, or to --all (every
-# branch and tag, as gitleaks scans by default) for the full history. A range
-# with no commit stops here: zero commits scanned is not clean.
+# branch and tag, as gitleaks scans by default) for the full history. A shallow
+# clone is refused for both: git lists only the commits it has, so the missing
+# ones would go unscanned. A range with no commit stops here: zero commits
+# scanned is not clean.
 set_range() {
+    [ "$(git rev-parse --is-shallow-repository)" = false ] ||
+        fail "the checkout is shallow, so some commits are missing; check out with fetch-depth: 0"
     if [ "$SCAN" = all ]; then
-        [ "$(git rev-parse --is-shallow-repository)" = false ] ||
-            fail "scan: all needs the full history; check out with fetch-depth: 0"
         RANGE=--all
         return
     fi
     range_base
     git rev-parse --verify --quiet "$BASE_REF^{commit}" > /dev/null ||
-        fail "cannot resolve the base $BASE_REF; check out with fetch-depth: 0"
+        fail "cannot resolve the base $BASE_REF"
     # Kept in a variable first: inside [ -z "$(...)" ] a failing rev-list would read as empty.
     local commits
     commits=$(git rev-list "$BASE_REF..HEAD") || fail "git rev-list failed on $BASE_REF..HEAD"
@@ -91,25 +93,30 @@ run_gitleaks() {
     err_line=$? # 0 = an ERR line, 1 = none, 2 = the log could not be read
     set -e
     if [ "$err_line" != 1 ] || [ "$tee_code" != 0 ]; then
-        echo "gitleaks wrote an ERR line or its log is incomplete (exit $CODE)."
-        [ "$CODE" != 0 ] || CODE=1
+        echo "gitleaks wrote an ERR line or its log is incomplete (exit $CODE), so the scan may be partial."
+        CODE=1
     fi
 }
 
-# count_findings checks that this run's report is a JSON array and writes its length.
+# count_findings checks that this run's report is one JSON array, writes its
+# length, and only then marks it for upload: a broken file is not uploaded.
 count_findings() {
     [ -s "$REPORT_PATH" ] || return 0
-    output report-made true
     local count
-    count=$(jq -e 'if type == "array" then length else error("not an array") end' "$REPORT_PATH") ||
+    count=$(jq -se 'if length == 1 and (.[0] | type) == "array" then .[0] | length else error("not one array") end' "$REPORT_PATH") ||
         fail "the report $REPORT_PATH is not a JSON array"
     output findings "$count"
+    output report-made true
 }
 
 main() {
     case "$SCAN" in
         range | all) ;;
         *) fail "scan must be range or all, not '$SCAN'" ;;
+    esac
+    # The path goes to the upload as a pattern: one plain file name only.
+    case "$REPORT_PATH" in
+        *[$'\n'*?[]* | '') fail "report-path must be one file path without newlines or the characters * ? [" ;;
     esac
     set_range
     refuse_octopus

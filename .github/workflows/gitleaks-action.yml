@@ -60,6 +60,11 @@ jobs:
         continue-on-error: true
         with: { base: base, report-path: "${{ runner.temp }}/reports/clean.json" }
 
+      # Without the base input, from the event: runs scan.sh directly, with the
+      # gitleaks the call above installed.
+      - name: Pick the base from the event
+        run: bash action-src/actions/gitleaks/test/base-selection.sh
+
       - id: empty-allowed
         uses: ./action-src/actions/gitleaks
         continue-on-error: true
@@ -120,10 +125,12 @@ jobs:
           git checkout -q -b side harmless && echo side > c.txt && git add c.txt && git commit -qm side
           git checkout -q -b mainline harmless && echo main > c.txt && git add c.txt && git commit -qm mainline
           git tag before-merge
-          git merge -q side || true # a conflict in c.txt, resolved below
+          if git merge -q side; then echo "::error::the merge had no conflict to resolve"; exit 1; fi
+          [ -n "$(git diff --name-only --diff-filter=U)" ] || { echo "::error::the merge stopped without a conflict"; exit 1; }
           bash action-src/actions/gitleaks/test/new-key.sh > c.txt
           sed -n 2p c.txt >> "$RUNNER_TEMP/planted"
           git add c.txt && git commit -qm "merge side"
+          [ "$(git rev-list --parents -n 1 HEAD | wc -w)" = 3 ] || { echo "::error::HEAD is not a merge"; exit 1; }
 
       - id: merge
         uses: ./action-src/actions/gitleaks
@@ -136,6 +143,7 @@ jobs:
           git checkout -q -b o2 harmless && echo 2 > o2.txt && git add o2.txt && git commit -qm o2
           git checkout -q -b o3 harmless && echo 3 > o3.txt && git add o3.txt && git commit -qm o3
           git merge -q --no-ff o1 o2 -m octopus
+          [ "$(git rev-list --parents -n 1 HEAD | wc -w)" = 4 ] || { echo "::error::HEAD is not an octopus merge"; exit 1; }
 
       - id: octopus
         uses: ./action-src/actions/gitleaks
@@ -148,9 +156,14 @@ jobs:
           REPORTS: ${{ runner.temp }}/reports
         run: bash action-src/actions/gitleaks/test/check-outcomes.sh
 
+  # git lists only the commits a shallow clone has, so both modes refuse one.
   shallow:
-    name: Full history needs a full clone
-    runs-on: ubuntu-24.04
+    name: Shallow clone (${{ matrix.runner }})
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 10
     steps:
       - name: Checkout (shallow, the default)
@@ -163,10 +176,15 @@ jobs:
         continue-on-error: true
         with: { scan: all }
 
-      - name: Check that it failed without a result
+      - id: range
+        uses: ./actions/gitleaks
+        continue-on-error: true
+        with: { base: HEAD }
+
+      - name: Check that both failed without a result
         env:
-          OUTCOME: ${{ steps.all.outcome }}
-          RESULT: ${{ steps.all.outputs.result }}
+          OUTCOMES: ${{ steps.all.outcome }} ${{ steps.range.outcome }}
+          RESULTS: ${{ steps.all.outputs.result }}${{ steps.range.outputs.result }}
         run: |
-          [ "$OUTCOME" = failure ] && [ -z "$RESULT" ] ||
-            { echo "::error::scan: all on a shallow clone gave outcome=$OUTCOME result=$RESULT"; exit 1; }
+          [ "$OUTCOMES" = "failure failure" ] && [ -z "$RESULTS" ] ||
+            { echo "::error::on a shallow clone: outcomes=$OUTCOMES results=$RESULTS"; exit 1; }
