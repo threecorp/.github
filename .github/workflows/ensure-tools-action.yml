@@ -1,7 +1,7 @@
 name: ensure-tools action
 
 # Tests actions/ensure-tools: the script with stand-ins for apt, then the
-# action itself on a runner that has the tools and on one that lost jq.
+# action itself while the runner has the tools and after it lost jq.
 
 on:
   push:
@@ -31,19 +31,23 @@ jobs:
       - name: Script, with stand-ins
         run: bash actions/ensure-tools/test/run.sh
 
-      - name: Remember when apt last installed something
-        run: stat -c %Y /var/log/dpkg.log > "$RUNNER_TEMP/dpkg-before"
+      # The script calls apt through sudo, so with this one first on PATH any apt call fails.
+      - name: Put a sudo that fails first on PATH
+        run: |
+          mkdir "$RUNNER_TEMP/no-sudo"
+          printf '#!/bin/sh\necho "::error::sudo $*"; exit 1\n' > "$RUNNER_TEMP/no-sudo/sudo"
+          chmod +x "$RUNNER_TEMP/no-sudo/sudo"
+          echo "$RUNNER_TEMP/no-sudo" >> "$GITHUB_PATH"
 
       - name: Every tool is there
         uses: ./actions/ensure-tools
         with:
           commands: mysql mysqldump jq xxd
 
-      - name: Check that nothing was installed
-        run: test "$(stat -c %Y /var/log/dpkg.log)" = "$(cat "$RUNNER_TEMP/dpkg-before")"
-
       - name: Take jq away
         run: |
+          if sudo true; then echo "::error::the failing sudo was not used"; exit 1; fi
+          rm "$RUNNER_TEMP/no-sudo/sudo"
           sudo apt-get remove -y -qq jq
           if command -v jq; then echo "::error::jq is still there"; exit 1; fi
 
