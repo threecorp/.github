@@ -1,0 +1,23 @@
+name: Ensure tools
+description: >
+  Checks that the commands a job calls are on the runner and installs, with
+  apt, only the ones that are missing. Does nothing when all are there.
+
+# GitHub's Ubuntu image comes with tools such as the mysql client; the images
+# of other runner services leave some of them out.
+
+inputs:
+  commands:
+    description: Commands the job calls, separated by spaces. ensure.sh lists the ones it knows a package for.
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Install the missing tools
+      shell: bash
+      env:
+        COMMANDS: ${{ inputs.commands }}
+      run: |
+        read -r -d '' -a commands <<< "$COMMANDS" || true
+        bash "$GITHUB_ACTION_PATH/ensure.sh" "${commands[@]}"
