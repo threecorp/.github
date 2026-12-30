@@ -1,0 +1,56 @@
+name: ensure-tools action
+
+# Tests actions/ensure-tools: the script with stand-ins for apt, then the
+# action itself on a runner that has the tools and on one that lost jq.
+
+on:
+  push:
+    branches: [main]
+    paths: [actions/ensure-tools/**, .github/workflows/ensure-tools-action.yml]
+  pull_request:
+    types: [opened, synchronize, reopened]
+    paths: [actions/ensure-tools/**, .github/workflows/ensure-tools-action.yml]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  test:
+    name: Tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Script, with stand-ins
+        run: bash actions/ensure-tools/test/run.sh
+
+      - name: Remember when apt last installed something
+        run: stat -c %Y /var/log/dpkg.log > "$RUNNER_TEMP/dpkg-before"
+
+      - name: Every tool is there
+        uses: ./actions/ensure-tools
+        with:
+          commands: mysql mysqldump jq xxd
+
+      - name: Check that nothing was installed
+        run: test "$(stat -c %Y /var/log/dpkg.log)" = "$(cat "$RUNNER_TEMP/dpkg-before")"
+
+      - name: Take jq away
+        run: |
+          sudo apt-get remove -y -qq jq
+          if command -v jq; then echo "::error::jq is still there"; exit 1; fi
+
+      - name: One tool is missing
+        uses: ./actions/ensure-tools
+        with:
+          commands: mysql jq
+
+      - name: Check that it came back
+        run: test "$(jq -n '1 + 1')" = 2

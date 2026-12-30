@@ -13,10 +13,10 @@ name: gitleaks action
 on:
   push:
     branches: [main]
-    paths: [actions/gitleaks/**, .github/workflows/gitleaks-action.yml]
+    paths: [actions/gitleaks/**, actions/ensure-tools/**, .github/workflows/gitleaks-action.yml]
   pull_request:
     types: [opened, synchronize, reopened]
-    paths: [actions/gitleaks/**, .github/workflows/gitleaks-action.yml]
+    paths: [actions/gitleaks/**, actions/ensure-tools/**, .github/workflows/gitleaks-action.yml]
 
 permissions:
   contents: read

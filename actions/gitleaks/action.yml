@@ -53,6 +53,11 @@ outputs:
 runs:
   using: composite
   steps:
+    # scan.sh counts the findings with jq, which some runner images do not have.
+    - name: Install jq if missing
+      shell: bash
+      run: bash "$GITHUB_ACTION_PATH/../ensure-tools/ensure.sh" jq
+
     - name: Install gitleaks
       shell: bash
       env:
