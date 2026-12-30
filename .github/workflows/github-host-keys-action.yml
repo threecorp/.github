@@ -1,0 +1,54 @@
+name: github-host-keys action
+
+# Tests actions/github-host-keys: the script, whether the keys are still the ones
+# GitHub publishes, and a connection to GitHub with only the keys it added.
+
+on:
+  push:
+    branches: [main]
+    paths: [actions/github-host-keys/**, .github/workflows/github-host-keys-action.yml]
+  pull_request:
+    types: [opened, synchronize, reopened]
+    paths: [actions/github-host-keys/**, .github/workflows/github-host-keys-action.yml]
+  schedule:
+    # Weekly, to learn that GitHub changed a key.
+    - cron: '0 0 * * 1'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  test:
+    name: Tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Script
+        run: bash actions/github-host-keys/test/run.sh
+
+      - name: The keys are the ones GitHub publishes
+        run: |
+          curl -fsS --retry 3 https://api.github.com/meta | jq -r '.ssh_keys[] | "github.com " + .' > "$RUNNER_TEMP/published"
+          diff <(sort "$RUNNER_TEMP/published") <(sort actions/github-host-keys/known_hosts)
+
+      - name: Take the image's keys away
+        run: |
+          sudo rm -f /etc/ssh/ssh_known_hosts "$HOME/.ssh/known_hosts"
+          out=$(ssh -o BatchMode=yes -T git@github.com 2>&1 || true)
+          grep -q 'Host key verification failed' <<< "$out" || { echo "::error::$out"; exit 1; }
+
+      - uses: ./actions/github-host-keys
+
+      # No key to sign in with: GitHub refuses the user, which comes after the host key was accepted.
+      - name: ssh accepts GitHub's host key
+        run: |
+          out=$(ssh -o BatchMode=yes -T git@github.com 2>&1 || true)
+          grep -q 'Permission denied (publickey)' <<< "$out" || { echo "::error::$out"; exit 1; }

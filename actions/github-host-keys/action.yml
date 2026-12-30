@@ -1,0 +1,14 @@
+name: GitHub host keys
+description: >
+  Adds GitHub's published SSH host keys to the runner's known_hosts, for jobs
+  that fetch private repositories over ssh. Keys already there stay as they are.
+
+# GitHub's image comes with these keys; the images of other runner services can
+# leave them out, and ssh then stops at "Host key verification failed".
+
+runs:
+  using: composite
+  steps:
+    - name: Add the missing host keys
+      shell: bash
+      run: bash "$GITHUB_ACTION_PATH/add.sh"
