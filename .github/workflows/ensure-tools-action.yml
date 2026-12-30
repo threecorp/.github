@@ -48,6 +48,7 @@ jobs:
         run: |
           if sudo true; then echo "::error::the failing sudo was not used"; exit 1; fi
           rm "$RUNNER_TEMP/no-sudo/sudo"
+          hash -r
           sudo apt-get remove -y -qq jq
           if command -v jq; then echo "::error::jq is still there"; exit 1; fi
 
