@@ -54,8 +54,12 @@ A record counts only when the whole run that made it has ended as a success, so 
 run of several jobs counts once all of them passed. Nor does a record of an earlier
 attempt of that run count.
 
-This trusts everyone who can push to the repository: a changed workflow can record a
-pass it did not earn, as it can already drop the job itself.
+The branch of that run must hold the same workflow file as the job that looks, so a
+branch that changes the workflow cannot record a pass for another one. This keeps out
+mistakes, not a determined person who can push to the repository.
+
+A record says that the work passed, not that every later try did: a later run that
+stopped on a lost connection does not take it back.
 
 `passed` is `false` when there is no such record, and also when the lookup failed,
 a value is empty, the record is older than seven days, it came from a fork or from

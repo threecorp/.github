@@ -26,11 +26,11 @@ api() {
         "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/$1"
 }
 
-# set_name sets path, the workflow's file, and NAME, the artifact's: a hash of the conditions, the job and the
-# workflow's file as this run uses it. The file holds the steps and the versions of
-# the actions they call, so a run of another version never counts.
+# set_name sets path and blob, the workflow's file and its version as this run uses it,
+# and NAME, the artifact's: a hash of the conditions, the job and that file. The file
+# holds the steps and the versions of the actions they call, so a run of another version
+# never counts.
 set_name() {
-    local blob
     path=${GITHUB_WORKFLOW_REF%%@refs/*} # a branch name can hold an @ of its own
     path=${path#"$GITHUB_REPOSITORY/"}
     blob=$(api "contents/$path?ref=$GITHUB_WORKFLOW_SHA" | jq -r .sha) && [[ "$blob" =~ ^[0-9a-f]{40}$ ]] ||
@@ -46,8 +46,8 @@ own_repository() {
 }
 
 # recorded prints the runs that recorded this name, newest first, five at most, each as
-# <run id>,<when the record was made>. Not this run's own record: a re-run is asked for to do the work again. Not a
-# fork's: its workflow file is not this repository's.
+# <run id>,<when the record was made>. Not this run's own record: a re-run is asked for
+# to do the work again. Not a fork's: its workflow file is not this repository's.
 recorded() {
     api "actions/artifacts?per_page=100&name=$NAME" |
         jq -r --arg name "$NAME" --arg this "$GITHUB_RUN_ID" '[.artifacts[]
@@ -60,14 +60,19 @@ recorded() {
 # earlier_run sets RUN, the newest of them that ended as a success and is a run of
 # this workflow. The record alone is not enough: it is uploaded before the job ends,
 # and a later step, the clean-up of an action included, can still fail the job. A record
-# older than the run's last attempt is of an attempt that did not succeed.
+# older than the run's last attempt is of an attempt that did not succeed. The branch the
+# run was of must hold the same workflow file: one with another file could write any name.
 earlier_run() {
-    local runs one id
+    local runs one id head
     runs=$(recorded) || return 1
     for one in $runs; do
         id=${one%%,*}
-        api "actions/runs/$id" | jq -e --arg path "$path" --arg made "${one#*,}" \
-            '.status == "completed" and .conclusion == "success" and .path == $path and .run_started_at <= $made' > /dev/null || continue
+        head=$(api "actions/runs/$id" | jq -er --arg path "$path" --arg made "${one#*,}" '
+            def time: type == "string" and test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z$");
+            select(.status == "completed" and .conclusion == "success" and .path == $path)
+            | select((.run_started_at | time) and ($made | time) and .run_started_at <= $made)
+            | .head_sha | strings') || continue
+        [ "$(api "contents/$path?ref=$head" | jq -r .sha)" = "$blob" ] || continue
         RUN=$id
         return 0
     done

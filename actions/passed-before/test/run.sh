@@ -11,8 +11,11 @@ mkdir "$dir/bin"
 cat > "$dir/bin/curl" <<'C'
 #!/usr/bin/env bash
 case "${@: -1}" in */contents/*)
-    [ "${@: -1}" = "https://api.example.invalid/repos/o/r/contents/.github/workflows/${WF:-w}.yml?ref=merge" ] || exit 22
-    printf '{"sha":"%s"}' "$BLOB"; exit ;;
+    case "${@: -1}" in
+        "https://api.example.invalid/repos/o/r/contents/.github/workflows/${WF:-w}.yml?ref=merge") printf '{"sha":"%s"}' "$BLOB" ;;
+        "https://api.example.invalid/repos/o/r/contents/.github/workflows/${WF:-w}.yml?ref=tip") printf '{"sha":"%s"}' "${TIP:-$BLOB}" ;;
+        *) exit 22 ;;
+    esac; exit ;;
 */actions/runs/9) printf '%s' "${RUN_9:-$RUN_IS}"; exit ;;
 */actions/runs/*) printf '%s' "$RUN_IS"; exit ;;
 esac
@@ -26,7 +29,7 @@ export PATH="$dir/bin:$PATH" CALLED="$dir/called" GITHUB_OUTPUT="$dir/out" RUNNE
 export GITHUB_API_URL=https://api.example.invalid GITHUB_SERVER_URL=https://example.invalid GITHUB_REPOSITORY=o/r
 export BLOB=1111111111111111111111111111111111111111 GITHUB_WORKFLOW_SHA=merge
 export GITHUB_RUN_ID=50 GITHUB_JOB=job GITHUB_WORKFLOW_REF=o/r/.github/workflows/w.yml@refs/heads/a
-good='{"status":"completed","conclusion":"success","path":".github/workflows/w.yml","run_started_at":"2027-01-02T00:00:00Z"}'
+good='{"status":"completed","conclusion":"success","path":".github/workflows/w.yml","run_started_at":"2027-01-02T00:00:00Z","head_sha":"tip"}'
 export RUN_IS=$good GITHUB_EVENT_PATH="$dir/event"
 echo '{"repository":{"id":1}}' > "$GITHUB_EVENT_PATH"
 failed=0
@@ -48,7 +51,7 @@ check() { # check <case> <wanted exit code> <line wanted in the outputs, or none
 }
 
 artifact() { # artifact <run> <expired> <head repository> [name]
-    printf '{"name":"%s","expired":%s,"created_at":"2027-01-02T00:10:00Z","workflow_run":{"id":%s,"repository_id":1,"head_repository_id":%s}}' "${4:-NAME}" "$2" "$1" "$3"
+    printf '{"name":"%s","expired":%s,"created_at":'"${MADE-\"2027-01-02T00:10:00Z\"}"',"workflow_run":{"id":%s,"repository_id":1,"head_repository_id":%s}}' "${4:-NAME}" "$2" "$1" "$3"
 }
 list() { local IFS=,; printf '{"artifacts":[%s]}' "$*"; }
 
@@ -75,6 +78,12 @@ RUN_IS='{"status":"in_progress","conclusion":null,"path":".github/workflows/w.ym
 check 'the run that recorded has not ended' 0 passed=false
 RUN_IS=${good/w.yml/x.yml} run look "$c" "$both";           check 'a run of another workflow' 0 passed=false
 RUN_IS=${good/T00:00/T00:20} run look "$c" "$both";         check 'a record of an earlier attempt of that run' 0 passed=false
+RUN_IS=${good/\"2027-01-02T00:00:00Z\"/null} run look "$c" "$both"; check 'when the run started is not known' 0 passed=false
+none=$(MADE=null; list "$(artifact 9 false 1)")
+run look "$c" "$none";                                      check 'when the record was made is not known' 0 passed=false
+TIP=2222222222222222222222222222222222222222 run look "$c" "$both"
+check 'the branch that recorded holds another workflow file' 0 passed=false
+TIP=null run look "$c" "$both";                             check "that branch's workflow file cannot be read" 0 passed=false
 RUN_IS='not json' run look "$c" "$both";                    check 'the run cannot be read' 0 passed=false
 for head in '{"id":2}' null; do
     echo "{\"repository\":{\"id\":1},\"pull_request\":{\"head\":{\"repo\":$head}}}" > "$GITHUB_EVENT_PATH"
