@@ -1,0 +1,62 @@
+name: passed-before action
+
+# Tests actions/passed-before: the script with a stand-in for the API, then a look,
+# a record and a look for real.
+
+on:
+  push:
+    branches: [main]
+    paths: [actions/passed-before/**, actions/ensure-tools/**, .github/workflows/passed-before-action.yml]
+  pull_request:
+    types: [opened, synchronize, reopened]
+    paths: [actions/passed-before/**, actions/ensure-tools/**, .github/workflows/passed-before-action.yml]
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  test:
+    name: Tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      CONDITIONS: |
+        run=${{ github.run_id }}
+        attempt=${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Script
+        run: bash actions/passed-before/test/run.sh
+
+      - id: first
+        uses: ./actions/passed-before
+        with: { mode: look, conditions: "${{ env.CONDITIONS }}" }
+
+      - uses: ./actions/passed-before
+        with: { mode: record, conditions: "${{ env.CONDITIONS }}" }
+
+      - id: own
+        uses: ./actions/passed-before
+        with: { mode: look, conditions: "${{ env.CONDITIONS }}" }
+
+      # As another run would look: a run never reads its own record.
+      - name: Another run finds the record
+        env:
+          MODE: look
+          TOKEN: ${{ github.token }}
+          FIRST: ${{ steps.first.outputs.passed }}
+          OWN: ${{ steps.own.outputs.passed }}
+        run: |
+          out="$RUNNER_TEMP/out" && : > "$out"
+          GITHUB_RUN_ID=1 GITHUB_OUTPUT="$out" bash actions/passed-before/passed.sh
+          cat "$out"
+          [ "$FIRST" = false ] && [ "$OWN" = false ] && grep -qx passed=true "$out" &&
+            grep -qx "run-url=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/${{ github.run_id }}" "$out"
