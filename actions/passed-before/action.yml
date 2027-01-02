@@ -17,11 +17,12 @@ inputs:
       Everything the job's result depends on besides its workflow file, which is
       always part of it, one `name=value` per line. A line
       with an empty value means it is not known, and then nothing is found and
-      nothing is recorded.
+      nothing is recorded. The runner prints inputs to the log: no secret or
+      personal value.
     required: true
   token:
     description: >
-      Token to list the repository's artifacts and read the workflow file. The job
+      Token to list the repository's artifacts and runs and read the workflow file. The job
       needs `actions: read` and `contents: read`.
     default: ${{ github.token }}
 
@@ -37,7 +38,10 @@ runs:
   using: composite
   steps:
     # passed.sh reads the API's answer with jq, which some runner images do not have.
+    # Without it nothing is found and nothing is recorded, so a failure here is no more
+    # than that.
     - name: Install jq if missing
+      continue-on-error: true
       shell: bash
       run: bash "$GITHUB_ACTION_PATH/../ensure-tools/ensure.sh" jq
 
@@ -52,6 +56,7 @@ runs:
 
     - name: Record
       if: steps.passed.outputs.record != ''
+      continue-on-error: true # the job passed, recorded or not
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
         name: ${{ steps.passed.outputs.name }}

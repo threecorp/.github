@@ -14,7 +14,8 @@ known() {
     local line found=1
     while IFS= read -r line; do
         [ -n "$line" ] || continue
-        [[ "$line" =~ ^[A-Za-z0-9_-]+=.*[^[:space:]] ]] || { echo "Not known: $line"; return 1; }
+        # Values never reach the log: a line could be read as a workflow command.
+        [[ "$line" =~ ^[A-Za-z0-9_-]+=.*[^[:space:]] ]] || { echo "Not known: a condition without a value"; return 1; }
         found=0
     done <<< "$CONDITIONS"
     return "$found"
@@ -25,47 +26,67 @@ api() {
         "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/$1"
 }
 
-# set_name sets NAME, the artifact's: a hash of the conditions, the job and the
+# set_name sets path, the workflow's file, and NAME, the artifact's: a hash of the conditions, the job and the
 # workflow's file as this run uses it. The file holds the steps and the versions of
 # the actions they call, so a run of another version never counts.
 set_name() {
-    local path blob
-    path=${GITHUB_WORKFLOW_REF%@*}
+    local blob
+    path=${GITHUB_WORKFLOW_REF%%@refs/*} # a branch name can hold an @ of its own
     path=${path#"$GITHUB_REPOSITORY/"}
     blob=$(api "contents/$path?ref=$GITHUB_WORKFLOW_SHA" | jq -r .sha) && [[ "$blob" =~ ^[0-9a-f]{40}$ ]] ||
         { echo "Not known: the version of $path"; return 1; }
     NAME="passed-$GITHUB_JOB-$(printf 'workflow=%s@%s\njob=%s\n%s\n' "$path" "$blob" "$GITHUB_JOB" "$CONDITIONS" | sha256sum | cut -c1-40)"
 }
 
-# earlier_run prints the id of the newest run that recorded this name, or nothing.
-# Not this run's own record: a re-run is asked for to do the work again. Not a
+# own_repository fails for a pull request from a fork (or from a deleted one).
+own_repository() {
+    jq -e '.pull_request == null or (.pull_request.head.repo.id != null
+        and .pull_request.head.repo.id == .repository.id)' "$GITHUB_EVENT_PATH" > /dev/null ||
+        { echo "A pull request from a fork always does its work."; return 1; }
+}
+
+# recorded prints the ids of the runs that recorded this name, newest first, five at
+# most. Not this run's own record: a re-run is asked for to do the work again. Not a
 # fork's: its workflow file is not this repository's.
-earlier_run() {
-    api "actions/artifacts?per_page=100&name=$1" |
-        jq -r --arg name "$1" --arg this "$GITHUB_RUN_ID" '[.artifacts[]
+recorded() {
+    api "actions/artifacts?per_page=100&name=$NAME" |
+        jq -r --arg name "$NAME" --arg this "$GITHUB_RUN_ID" '[.artifacts[]
             | select(.name == $name and .expired == false)
             | .workflow_run
             | select(.head_repository_id != null and .head_repository_id == .repository_id)
-            | .id | select(tostring != $this)] | max // empty'
+            | .id | select(tostring != $this)] | unique | reverse | .[:5][]'
+}
+
+# earlier_run sets RUN, the newest of them that ended as a success and is a run of
+# this workflow. The record alone is not enough: it is uploaded before the job ends,
+# and a later step, the clean-up of an action included, can still fail the job.
+earlier_run() {
+    local runs id
+    runs=$(recorded) || return 1
+    for id in $runs; do
+        api "actions/runs/$id" | jq -e --arg path "$path" \
+            '.status == "completed" and .conclusion == "success" and .path == $path' > /dev/null || continue
+        RUN=$id
+        return 0
+    done
+    return 1
 }
 
 look() {
-    local run
-    if known && set_name && run=$(earlier_run "$NAME") && [[ "$run" =~ ^[0-9]+$ ]]; then
+    if own_repository && known && set_name && earlier_run; then
         output passed true
-        output run-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$run"
-        echo "Passed before under the same conditions: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$run"
+        output run-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$RUN"
+        echo "Passed before under the same conditions: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$RUN"
     else
         output passed false
         echo "No earlier pass found under these conditions."
     fi
-    printf '%s\n' "$CONDITIONS"
 }
 
 record() {
     known && set_name || { echo "::warning::A condition is not known, so this pass is not recorded."; return; }
     local file="$RUNNER_TEMP/passed-before.txt"
-    printf '%s\n' "$CONDITIONS" > "$file"
+    printf '%s\n' "$NAME" > "$file" # the name says it all; the values stay out of the artifact
     output name "$NAME"
     output record "$file"
 }

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Runs passed.sh with a stand-in for curl: the workflow file has the blob $BLOB, and
-# a list of artifacts is $ANSWER, or a failure.
+# a list of artifacts is $ANSWER, or a failure. Every run ended as $RUN_IS, except
+# run 9, which ended as $RUN_9.
 set -euo pipefail
 
 script="$(cd "$(dirname "$0")/.." && pwd)/passed.sh"
@@ -12,6 +13,8 @@ cat > "$dir/bin/curl" <<'C'
 case "${@: -1}" in */contents/*)
     [ "${@: -1}" = "https://api.example.invalid/repos/o/r/contents/.github/workflows/${WF:-w}.yml?ref=merge" ] || exit 22
     printf '{"sha":"%s"}' "$BLOB"; exit ;;
+*/actions/runs/9) printf '%s' "${RUN_9:-$RUN_IS}"; exit ;;
+*/actions/runs/*) printf '%s' "$RUN_IS"; exit ;;
 esac
 echo "${@: -1}" > "$CALLED"
 [ "$ANSWER" != fail ] || exit 22
@@ -23,6 +26,9 @@ export PATH="$dir/bin:$PATH" CALLED="$dir/called" GITHUB_OUTPUT="$dir/out" RUNNE
 export GITHUB_API_URL=https://api.example.invalid GITHUB_SERVER_URL=https://example.invalid GITHUB_REPOSITORY=o/r
 export BLOB=1111111111111111111111111111111111111111 GITHUB_WORKFLOW_SHA=merge
 export GITHUB_RUN_ID=50 GITHUB_JOB=job GITHUB_WORKFLOW_REF=o/r/.github/workflows/w.yml@refs/heads/a
+good='{"status":"completed","conclusion":"success","path":".github/workflows/w.yml"}'
+export RUN_IS=$good GITHUB_EVENT_PATH="$dir/event"
+echo '{"repository":{"id":1}}' > "$GITHUB_EVENT_PATH"
 failed=0
 
 run() { # run <mode> <conditions> <answer>
@@ -62,6 +68,25 @@ run look "$c" fail;                                         check 'the API fails
 run look "$c" 'not json';                                   check 'the answer is not JSON' 0 passed=false
 run look $'tree=abc\ndb=' "$(list "$(artifact 9 false 1)")"; check 'a value is missing' 0 passed=false
 run look '' "$(list "$(artifact 9 false 1)")";              check 'no condition at all' 0 passed=false
+both=$(list "$(artifact 7 false 1)" "$(artifact 9 false 1)")
+RUN_9=${good/success/failure} run look "$c" "$both";        check 'the newest failed after it recorded: the one before' 0 'run-url=https://example.invalid/o/r/actions/runs/7'
+RUN_IS=${good/success/failure} run look "$c" "$both";       check 'every run that recorded failed' 0 passed=false
+RUN_IS='{"status":"in_progress","conclusion":null,"path":".github/workflows/w.yml"}' run look "$c" "$both"
+check 'the run that recorded has not ended' 0 passed=false
+RUN_IS=${good/w.yml/x.yml} run look "$c" "$both";           check 'a run of another workflow' 0 passed=false
+RUN_IS='not json' run look "$c" "$both";                    check 'the run cannot be read' 0 passed=false
+for head in '{"id":2}' null; do
+    echo "{\"repository\":{\"id\":1},\"pull_request\":{\"head\":{\"repo\":$head}}}" > "$GITHUB_EVENT_PATH"
+    run look "$c" "$both";                                  check "a pull request from a fork ($head)" 0 passed=false
+done
+echo '{"repository":{"id":1},"pull_request":{"head":{"repo":{"id":1}}}}' > "$GITHUB_EVENT_PATH"
+run look "$c" "$both";                                      check 'a pull request of the repository' 0 passed=true
+GITHUB_WORKFLOW_REF=o/r/.github/workflows/w.yml@refs/heads/a@b run look "$c" "$both"
+check 'a branch with an @ in its name' 0 passed=true
+run look $'tree=abc\n::error::value' "$both";               check 'a line that is no condition' 0 passed=false
+if grep -q '::error::value' "$dir/log"; then echo '::error::a rejected line reached the log'; failed=1; else echo 'ok: and stays out of the log'; fi
+run record "$c" fail
+if grep -rq 'abc' "$dir/log" "$dir/passed-before.txt"; then echo '::error::a value was written'; failed=1; else echo 'ok: no value in the log or the record'; fi
 run record "$c" fail;                                       check 'record names the same artifact' 0 "name=${asked##*name=}"
 run record $'tree=abc\ndb=' fail;                           check 'record with a missing value writes nothing' 0 none
 run other "$c" fail;                                        check 'an unknown mode' 1 none

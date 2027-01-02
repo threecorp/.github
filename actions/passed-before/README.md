@@ -9,7 +9,7 @@ of the same job looks for a record with the same conditions.
 ```yaml
 permissions:
   contents: read
-  actions: read # lists the records
+  actions: read # lists the records and reads the runs that made them
 
 steps:
   - id: before
@@ -45,9 +45,15 @@ uses it, and with it the steps and the pinned actions, is added by the action.
 What the conditions do not say is not compared: a service image without a digest,
 the time of day, the runner.
 
+The runner prints an action's inputs to the log, which anyone can read in a public
+repository. Put commit and tree ids there, never a secret or a person's data.
+
 ## When it does not find a pass
 
-`passed` is `false` when there is no record, and also when the lookup failed, a
-value is empty, the record is older than seven days, or it came from a fork or
-from an earlier attempt of the same run. The job then does its work. A lookup
-never fails the job.
+A record counts only when the whole run that made it has ended as a success, so a
+run of several jobs counts once all of them passed.
+
+`passed` is `false` when there is no such record, and also when the lookup failed,
+a value is empty, the record is older than seven days, it came from a fork or from
+an earlier attempt of the same run, or the job itself runs for a pull request from
+a fork. The job then does its work. Neither mode fails the job.

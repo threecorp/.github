@@ -47,8 +47,9 @@ jobs:
         uses: ./actions/passed-before
         with: { mode: look, conditions: "${{ env.CONDITIONS }}" }
 
-      # As another run would look: a run never reads its own record.
-      - name: Another run finds the record
+      # As another run would look. The record is there, but this run has not ended, so
+      # it does not count yet; the script's test covers a run that has.
+      - name: Another run does not count a run that has not ended
         env:
           MODE: look
           TOKEN: ${{ github.token }}
@@ -58,5 +59,4 @@ jobs:
           out="$RUNNER_TEMP/out" && : > "$out"
           GITHUB_RUN_ID=1 GITHUB_OUTPUT="$out" bash actions/passed-before/passed.sh
           cat "$out"
-          [ "$FIRST" = false ] && [ "$OWN" = false ] && grep -qx passed=true "$out" &&
-            grep -qx "run-url=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/${{ github.run_id }}" "$out"
+          [ "$FIRST" = false ] && [ "$OWN" = false ] && grep -qx passed=false "$out"
