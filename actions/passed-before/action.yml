@@ -1,0 +1,69 @@
+name: Passed before
+description: >
+  Records that a job passed under a set of conditions, and tells a later run of
+  the same job whether one already passed under the same conditions.
+
+# `mode: look` near the start of the job, `mode: record` as its last step. The
+# record is a small artifact named after a hash of the conditions, so nothing but
+# the repository's own artifacts is read or written. README.md says what belongs
+# in the conditions.
+
+inputs:
+  mode:
+    description: look (sets the outputs) or record (the job passed; write it down).
+    required: true
+  conditions:
+    description: >
+      Everything the job's result depends on besides its workflow file, which is
+      always part of it, one `name=value` per line. A line
+      with an empty value means it is not known, and then nothing is found and
+      nothing is recorded. The runner prints inputs to the log: no secret or
+      personal value.
+    required: true
+  token:
+    description: >
+      Token to list the repository's artifacts and runs and read the workflow file. The job
+      needs `actions: read` and `contents: read`.
+    default: ${{ github.token }}
+
+outputs:
+  passed:
+    description: true when an earlier run passed under the same conditions; false in every other case, a failed lookup included.
+    value: ${{ steps.passed.outputs.passed }}
+  run-url:
+    description: The run that passed. Empty unless passed is true.
+    value: ${{ steps.passed.outputs.run-url }}
+
+runs:
+  using: composite
+  steps:
+    # passed.sh reads the API's answer with jq, which some runner images do not have.
+    # Without it nothing is found and nothing is recorded, so a failure here is no more
+    # than that.
+    - name: Install jq if missing
+      continue-on-error: true
+      shell: bash
+      run: timeout 60 bash "$GITHUB_ACTION_PATH/../ensure-tools/ensure.sh" jq
+
+    - name: Look or prepare the record
+      id: passed
+      continue-on-error: true # without outputs nothing was found and nothing is recorded
+      shell: bash
+      env:
+        MODE: ${{ inputs.mode }}
+        CONDITIONS: ${{ inputs.conditions }}
+        TOKEN: ${{ inputs.token }}
+      # A slow API must not use up the time the job has for its work.
+      run: timeout 60 bash "$GITHUB_ACTION_PATH/passed.sh"
+
+    - name: Record
+      if: steps.passed.outputs.record != ''
+      continue-on-error: true # the job passed, recorded or not
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: ${{ steps.passed.outputs.name }}
+        path: ${{ steps.passed.outputs.record }}
+        retention-days: 7
+        if-no-files-found: error
+        # A re-run of this run records under the same name.
+        overwrite: true
