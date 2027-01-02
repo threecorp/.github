@@ -47,6 +47,7 @@ runs:
 
     - name: Look or prepare the record
       id: passed
+      continue-on-error: true # without outputs nothing was found and nothing is recorded
       shell: bash
       env:
         MODE: ${{ inputs.mode }}

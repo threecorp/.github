@@ -45,27 +45,29 @@ own_repository() {
         { echo "A pull request from a fork always does its work."; return 1; }
 }
 
-# recorded prints the ids of the runs that recorded this name, newest first, five at
-# most. Not this run's own record: a re-run is asked for to do the work again. Not a
+# recorded prints the runs that recorded this name, newest first, five at most, each as
+# <run id>,<when the record was made>. Not this run's own record: a re-run is asked for to do the work again. Not a
 # fork's: its workflow file is not this repository's.
 recorded() {
     api "actions/artifacts?per_page=100&name=$NAME" |
         jq -r --arg name "$NAME" --arg this "$GITHUB_RUN_ID" '[.artifacts[]
             | select(.name == $name and .expired == false)
-            | .workflow_run
-            | select(.head_repository_id != null and .head_repository_id == .repository_id)
-            | .id | select(tostring != $this)] | unique | reverse | .[:5][]'
+            | select(.workflow_run | .head_repository_id != null and .head_repository_id == .repository_id)
+            | select(.workflow_run.id | tostring != $this)]
+            | sort_by(.workflow_run.id) | reverse | .[:5][] | "\(.workflow_run.id),\(.created_at)"'
 }
 
 # earlier_run sets RUN, the newest of them that ended as a success and is a run of
 # this workflow. The record alone is not enough: it is uploaded before the job ends,
-# and a later step, the clean-up of an action included, can still fail the job.
+# and a later step, the clean-up of an action included, can still fail the job. A record
+# older than the run's last attempt is of an attempt that did not succeed.
 earlier_run() {
-    local runs id
+    local runs one id
     runs=$(recorded) || return 1
-    for id in $runs; do
-        api "actions/runs/$id" | jq -e --arg path "$path" \
-            '.status == "completed" and .conclusion == "success" and .path == $path' > /dev/null || continue
+    for one in $runs; do
+        id=${one%%,*}
+        api "actions/runs/$id" | jq -e --arg path "$path" --arg made "${one#*,}" \
+            '.status == "completed" and .conclusion == "success" and .path == $path and .run_started_at <= $made' > /dev/null || continue
         RUN=$id
         return 0
     done

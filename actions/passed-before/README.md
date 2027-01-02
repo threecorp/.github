@@ -51,7 +51,11 @@ repository. Put commit and tree ids there, never a secret or a person's data.
 ## When it does not find a pass
 
 A record counts only when the whole run that made it has ended as a success, so a
-run of several jobs counts once all of them passed.
+run of several jobs counts once all of them passed. Nor does a record of an earlier
+attempt of that run count.
+
+This trusts everyone who can push to the repository: a changed workflow can record a
+pass it did not earn, as it can already drop the job itself.
 
 `passed` is `false` when there is no such record, and also when the lookup failed,
 a value is empty, the record is older than seven days, it came from a fork or from

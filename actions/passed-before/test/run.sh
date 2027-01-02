@@ -26,7 +26,7 @@ export PATH="$dir/bin:$PATH" CALLED="$dir/called" GITHUB_OUTPUT="$dir/out" RUNNE
 export GITHUB_API_URL=https://api.example.invalid GITHUB_SERVER_URL=https://example.invalid GITHUB_REPOSITORY=o/r
 export BLOB=1111111111111111111111111111111111111111 GITHUB_WORKFLOW_SHA=merge
 export GITHUB_RUN_ID=50 GITHUB_JOB=job GITHUB_WORKFLOW_REF=o/r/.github/workflows/w.yml@refs/heads/a
-good='{"status":"completed","conclusion":"success","path":".github/workflows/w.yml"}'
+good='{"status":"completed","conclusion":"success","path":".github/workflows/w.yml","run_started_at":"2027-01-02T00:00:00Z"}'
 export RUN_IS=$good GITHUB_EVENT_PATH="$dir/event"
 echo '{"repository":{"id":1}}' > "$GITHUB_EVENT_PATH"
 failed=0
@@ -48,7 +48,7 @@ check() { # check <case> <wanted exit code> <line wanted in the outputs, or none
 }
 
 artifact() { # artifact <run> <expired> <head repository> [name]
-    printf '{"name":"%s","expired":%s,"workflow_run":{"id":%s,"repository_id":1,"head_repository_id":%s}}' "${4:-NAME}" "$2" "$1" "$3"
+    printf '{"name":"%s","expired":%s,"created_at":"2027-01-02T00:10:00Z","workflow_run":{"id":%s,"repository_id":1,"head_repository_id":%s}}' "${4:-NAME}" "$2" "$1" "$3"
 }
 list() { local IFS=,; printf '{"artifacts":[%s]}' "$*"; }
 
@@ -74,6 +74,7 @@ RUN_IS=${good/success/failure} run look "$c" "$both";       check 'every run tha
 RUN_IS='{"status":"in_progress","conclusion":null,"path":".github/workflows/w.yml"}' run look "$c" "$both"
 check 'the run that recorded has not ended' 0 passed=false
 RUN_IS=${good/w.yml/x.yml} run look "$c" "$both";           check 'a run of another workflow' 0 passed=false
+RUN_IS=${good/T00:00/T00:20} run look "$c" "$both";         check 'a record of an earlier attempt of that run' 0 passed=false
 RUN_IS='not json' run look "$c" "$both";                    check 'the run cannot be read' 0 passed=false
 for head in '{"id":2}' null; do
     echo "{\"repository\":{\"id\":1},\"pull_request\":{\"head\":{\"repo\":$head}}}" > "$GITHUB_EVENT_PATH"
