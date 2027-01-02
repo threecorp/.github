@@ -61,7 +61,7 @@ mistakes, not a determined person who can push to the repository.
 A record says that the work passed, not that every later try did: a later run that
 stopped on a lost connection does not take it back.
 
-`passed` is `false` when there is no such record, and also when the lookup failed,
+`passed` is `false` when there is no such record, and also when the lookup failed or took over a minute,
 a value is empty, the record is older than seven days, it came from a fork or from
 an earlier attempt of the same run, or the job itself runs for a pull request from
 a fork. The job then does its work. Neither mode fails the job.

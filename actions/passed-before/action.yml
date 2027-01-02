@@ -43,7 +43,7 @@ runs:
     - name: Install jq if missing
       continue-on-error: true
       shell: bash
-      run: bash "$GITHUB_ACTION_PATH/../ensure-tools/ensure.sh" jq
+      run: timeout 60 bash "$GITHUB_ACTION_PATH/../ensure-tools/ensure.sh" jq
 
     - name: Look or prepare the record
       id: passed
@@ -53,7 +53,8 @@ runs:
         MODE: ${{ inputs.mode }}
         CONDITIONS: ${{ inputs.conditions }}
         TOKEN: ${{ inputs.token }}
-      run: bash "$GITHUB_ACTION_PATH/passed.sh"
+      # A slow API must not use up the time the job has for its work.
+      run: timeout 60 bash "$GITHUB_ACTION_PATH/passed.sh"
 
     - name: Record
       if: steps.passed.outputs.record != ''
